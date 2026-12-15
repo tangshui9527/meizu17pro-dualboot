@@ -74,7 +74,7 @@ product=$(adb shell getprop ro.product.device 2>/dev/null | tr -d '\r\n')
 model=$(adb shell getprop ro.product.model 2>/dev/null | tr -d '\r\n')
 android_release=$(adb shell getprop ro.build.version.release 2>/dev/null | tr -d '\r\n')
 case "$product:$model" in
-    *m2091*|*M2091*|*17\ Pro*|*17Pro*|*meizu17Pro*|*meizu_17Pro*|*M091Q*|*M091M*)
+    *m2091*|*M2091*|*17\ Pro*|*17Pro*|*M091Q*|*M091M*)
         ;;
     *)
         if [ "${M2091_ALLOW_ANY_DEVICE:-0}" != "1" ]; then
