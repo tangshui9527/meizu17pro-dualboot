@@ -53,6 +53,7 @@ printf 'Kernel tree HEAD: %s\n' "$KERNEL_COMMIT"
 # Install the m2091 DTS and register it for dtbs builds.
 cp "$DTS_SRC" "arch/arm64/boot/dts/qcom/$DTS_NAME"
 if ! grep -q "$DTB_NAME" arch/arm64/boot/dts/qcom/Makefile; then
+    # shellcheck disable=SC2016  # literal Makefile variable
     printf 'dtb-$(CONFIG_ARCH_QCOM) += %s\n' "$DTB_NAME" >> arch/arm64/boot/dts/qcom/Makefile
 fi
 
