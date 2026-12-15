@@ -53,7 +53,7 @@ part_bytes_from_path() {
     p_target=$(readlink "$p_path" 2>/dev/null)
     [ -n "$p_target" ] || return 1
     p_base=${p_target##*/}
-    p_sectors=$(cat "/sys/class/block/$p_base/size" 2>/dev/null | tr -d '\r\n')
+    p_sectors=$(tr -d '\r\n' < "/sys/class/block/$p_base/size" 2>/dev/null)
     case "$p_sectors" in
         ''|*[!0-9]*) return 1 ;;
     esac
@@ -207,8 +207,8 @@ drm_found=0
 for connector in /sys/class/drm/card*-*; do
     [ -d "$connector" ] || continue
     drm_found=1
-    c_status=$(cat "$connector/status" 2>/dev/null | tr -d '\r\n')
-    c_enabled=$(cat "$connector/enabled" 2>/dev/null | tr -d '\r\n')
+    c_status=$(tr -d '\r\n' < "$connector/status" 2>/dev/null)
+    c_enabled=$(tr -d '\r\n' < "$connector/enabled" 2>/dev/null)
     c_modes=$(tr '\n' ' ' < "$connector/modes" 2>/dev/null | head -c 300)
     c_driver=$(readlink "$connector/device/driver" 2>/dev/null)
     c_driver=${c_driver##*/}
@@ -265,13 +265,13 @@ else
 fi
 
 sub "/proc/bus/input/devices"
-cat /proc/bus/input/devices 2>/dev/null | head -n 500 || echo '(unreadable)'
+head -n 500 /proc/bus/input/devices 2>/dev/null || echo '(unreadable)'
 
 sub "/sys/class/input summary"
 for input_dir in /sys/class/input/input*; do
     [ -d "$input_dir" ] || continue
-    in_name=$(cat "$input_dir/name" 2>/dev/null | tr -d '\r\n')
-    in_phys=$(cat "$input_dir/phys" 2>/dev/null | tr -d '\r\n')
+    in_name=$(tr -d '\r\n' < "$input_dir/name" 2>/dev/null)
+    in_phys=$(tr -d '\r\n' < "$input_dir/phys" 2>/dev/null)
     in_driver=$(readlink "$input_dir/device/driver" 2>/dev/null)
     in_driver=${in_driver##*/}
     printf '%s name="%s" phys="%s" driver="%s"\n' "${input_dir##*/}" "$in_name" "$in_phys" "${in_driver:-?}"
@@ -280,7 +280,7 @@ done
 sub "I2C / SPI device + driver bindings (touch controllers usually appear here)"
 for bus_dev in /sys/bus/i2c/devices/* /sys/bus/spi/devices/*; do
     [ -e "$bus_dev" ] || continue
-    b_name=$(cat "$bus_dev/name" 2>/dev/null | tr -d '\r\n')
+    b_name=$(tr -d '\r\n' < "$bus_dev/name" 2>/dev/null)
     b_driver=$(readlink "$bus_dev/driver" 2>/dev/null)
     b_driver=${b_driver##*/}
     printf '%s name="%s" driver="%s"\n' "${bus_dev##*/}" "$b_name" "${b_driver:-none}"

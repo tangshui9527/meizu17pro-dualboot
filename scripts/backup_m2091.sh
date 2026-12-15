@@ -15,8 +15,8 @@
 
 set -eu
 
-SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-REPO_DIR=$(CDPATH= cd -- "$SCRIPT_DIR/.." && pwd)
+SCRIPT_DIR=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
+REPO_DIR=$(CDPATH='' cd -- "$SCRIPT_DIR/.." && pwd)
 BACKUP_ROOT=${M2091_BACKUP_ROOT:-"$REPO_DIR/backups"}
 STAMP=$(date +%Y%m%d-%H%M%S)
 OUT=${1:-"$BACKUP_ROOT/m2091-$STAMP"}
