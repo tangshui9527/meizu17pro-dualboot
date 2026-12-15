@@ -143,7 +143,8 @@ gh run list --workflow=build-kernel.yml
 │   └── backup_m2091.sh     # 阶段二：宿主机无损备份 + 校验
 ├── Makefile                # make check / make syntax / make safety-check
 ├── docs/
-│   └── phase-3-notes.md    # 阶段三待确认问题（不提前生成镜像）
+│   ├── phase-3-notes.md    # 阶段三待确认问题（不提前生成镜像）
+│   └── porting-notes.md    # m2091 主线移植难度与推进顺序备忘
 └── README.md
 ```
 
