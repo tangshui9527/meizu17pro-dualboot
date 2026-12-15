@@ -134,6 +134,8 @@ build_busybox() {
         # Static, loop/switch_root, ConfigFS-friendly networking and emergency shell applets.
         set_busybox_cfg CONFIG_STATIC y .config
         set_busybox_cfg CONFIG_PIE n .config
+        # BusyBox 1.36 tc uses CBQ netlink structs removed from newer kernel headers.
+        set_busybox_cfg CONFIG_TC n .config
         set_busybox_cfg CONFIG_LOSETUP y .config
         set_busybox_cfg CONFIG_SWITCH_ROOT y .config
         set_busybox_cfg CONFIG_MOUNT y .config
