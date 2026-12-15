@@ -1,0 +1,44 @@
+name: Build m2091 BusyBox initramfs
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'scripts/build-initramfs.sh'
+      - '.github/workflows/build-initramfs.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  initramfs:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install cross-compile dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu \
+            bzip2 cpio gzip python3
+
+      - name: Build static AArch64 BusyBox initramfs
+        env:
+          M2091_OUT_DIR: ${{ github.workspace }}/out
+        run: |
+          set -euo pipefail
+          sh scripts/build-initramfs.sh
+          printf 'Files staged:\n'
+          find out -maxdepth 3 -type f -print | sort
+
+      - name: Upload initramfs artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: initramfs-m2091-${{ github.run_number }}
+          path: out/
+          if-no-files-found: error
+          retention-days: 14

@@ -8,9 +8,10 @@
  * Milestone 1 goal: debug UART + ramoops/pstore + UFS + USB 3.0 peripheral
  * gadget (ECM/RNDIS + ACM) so the initramfs can mount /vendor/custom/linux-rootfs.img.
  *
- * The memory layout, ramoops region, PMIC rails and GPIO values below are
- * placeholders until verified against the m2091 vendor DTBO/kernel source.
- * Display panel and Synaptics touch are intentionally left as M2/M3 placeholders.
+ * The memory layout, ramoops region and volume-up key GPIO were read from the
+ * stock m2091 device tree over read-only adb/su on 2026-12-16. The PMIC rails
+ * remain provisional until verified against the vendor DTBO; display panel and
+ * Synaptics touch are intentionally left as M2/M3 placeholders.
  */
 
 /dts-v1/;
@@ -40,28 +41,31 @@
 	};
 
 	/*
-	 * 12 GiB LPDDR5 provisional layout. The bootloader may reserve carveouts;
-	 * verify the real range from /proc/iomem or the stock m2091 DTBO before
-	 * relying on this for daily use.
+	 * Real body-RAM layout from stock m2091 DT (memory/reg), 8 GiB device.
+	 * Bootloader carveouts remain listed under reserved-memory; do not
+	 * overlap them with Linux allocations.
 	 */
 	memory@80000000 {
 		device_type = "memory";
-		reg = <0x0 0x80000000 0x3 0x00000000>;
+		reg = <0x0 0x80000000 0x0 0x3bb00000>,
+		      <0x0 0xc0000000 0x0 0xc0000000>,
+		      <0x1 0x80000000 0x1 0x00000000>;
 	};
 
 	reserved-memory {
 		/*
-		 * Placeholder ramoops/pstore region. Keep it clear of the early
-		 * firmware regions already reserved in sm8250.dtsi.
-		 * Verify against m2091 /proc/iomem before flashing anything.
+		 * Real stock ramoops_region: 2 MiB at 0x9f800000, no-map.
+		 * Vendor sets record-size and console-size to 512 KiB; pmsg is
+		 * added at 512 KiB inside the same region for Linux console logs.
 		 */
-		ramoops@9f000000 {
+		ramoops@9f800000 {
 			compatible = "ramoops";
-			reg = <0x0 0x9f000000 0x0 0x200000>;
-			record-size = <0x10000>;
-			console-size = <0x80000>;
-			pmsg-size = <0x80000>;
+			reg = <0x0 0x9f800000 0x0 0x00200000>;
+			record-size = <0x00080000>;
+			console-size = <0x00080000>;
+			pmsg-size = <0x00080000>;
 			ftrace-size = <0x0>;
+			no-map;
 		};
 	};
 
@@ -144,9 +148,8 @@
 	};
 
 	/*
-	 * Placeholder key mapping from the generic HDK reference. The stock
-	 * m2091 probe confirmed an input device exposing KEY_VOLUMEUP, but the
-	 * exact GPIO must be extracted from the m2091 vendor DTBO before M2.
+	 * Volume-up key from stock m2091 DT: PM8150 GPIO 6, active low,
+	 * KEY_VOLUMEUP, 15 ms debounce, wakeup enabled.
 	 */
 	gpio-keys {
 		compatible = "gpio-keys";
@@ -155,6 +158,8 @@
 			label = "Volume Up";
 			linux,code = <KEY_VOLUMEUP>;
 			gpios = <&pm8150_gpios 6 GPIO_ACTIVE_LOW>;
+			debounce-interval = <15>;
+			wakeup-source;
 		};
 	};
 };
@@ -230,6 +235,12 @@
  *   mainline controller: &i2c13 at 0xa94000 (qupv3_id_1 / SE5)
  *   DT node: /soc/i2c@a94000/synaptics_dsx@20
  *   input device: /dev/input/event4 ("main_touch"), ABS_X 0..1079, ABS_Y 0..2340
- * Exact interrupt/reset/power GPIOs still need to be extracted from the
- * m2091 vendor DTBO (properties synaptics,irq-gpio / synaptics,reset-gpio).
+ * Stock m2091 DT properties confirmed read-only:
+ *   synaptics,irq-gpio   -> TLMM (pinctrl@f000000) GPIO 63
+ *   synaptics,reset-gpio -> TLMM GPIO 62 (active high from vendor flags)
+ *   power-delay 200 ms, reset-active 10 ms, reset-delay 100 ms
+ *   supplies: avdd-supply = pm8150 LDO? (phandle 0x379), vdd-supply = 0x37f
+ *   touch panel phandle points at qcom,mdss_dsi_meizu_amoled_cmd
+ * Remaining M2 work: identify the exact PMIC rail labels for the two supply
+ * phandles and port the vendor panel init sequence to a mainline driver.
  */

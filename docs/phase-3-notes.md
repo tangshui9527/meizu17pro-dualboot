@@ -114,9 +114,11 @@ DTS M1 template state:
 - Debug UART: `&uart12` at `0xa90000` (`serial0`, `console=ttyMSM0,115200n8`, `earlycon=msm_geni_serial,0xa90000`), `&qupv3_id_1` enabled.
 - UFS: `&ufs_mem_hc` at `0x1d84000`, `&ufs_mem_phy` at `0x1d87000`, with provisional regulator mapping.
 - USB: `&usb_1` (`0xa6f8800`) + `&usb_1_dwc3` (`0xa600000`) in `peripheral` mode, `&usb_1_hsphy` + `&usb_1_qmpphy`.
-- pstore: provisional 2 MiB `ramoops@9f000000` reserved-memory node.
-- Memory: provisional 12 GiB at `0x80000000`; placeholder fixed regulators; placeholder key GPIO; **must be verified against the m2091 vendor DTBO/stock `/proc/iomem` before relying on it**.
-- Panel and touch are intentionally commented as M2 placeholders: panel `qcom,mdss_dsi_meizu_amoled_cmd` (1080x2340, 90/120/60 Hz cmd mode); touch Synaptics `synaptics_dsx_i2c` at Android I2C-5 `0x20`, which maps to mainline `&i2c13` at `0xa94000` (physical `/soc/i2c@a94000/synaptics_dsx@20`), input `/dev/input/event4`.
+- pstore: real stock `ramoops_region` mapped at `ramoops@9f800000`, 2 MiB, `no-map`; vendor record-size/console-size are 512 KiB each, and Linux adds a 512 KiB `pmsg` region inside the same 2 MiB range.
+- Memory: real stock m2091 DT memory/reg layout (8 GiB): `0x80000000 + 0x3bb00000`, `0xc0000000 + 0xc0000000`, `0x180000000 + 0x100000000`.
+- Key: stock m2091 DT confirms volume-up on `&pm8150_gpios 6`, active low, `KEY_VOLUMEUP`, 15 ms debounce, wakeup.
+- PMIC fixed rails remain provisional until verified against the vendor DTBO/regulator list.
+- Panel and touch are intentionally commented as M2 placeholders: panel `qcom,mdss_dsi_meizu_amoled_cmd` (1080x2340, 90/120/60 Hz cmd mode); touch Synaptics `synaptics_dsx_i2c` at Android I2C-5 `0x20`, which maps to mainline `&i2c13` at `0xa94000` (physical `/soc/i2c@a94000/synaptics_dsx@20`), input `/dev/input/event4`. Stock DT shows touch IRQ = TLMM GPIO 63, reset = TLMM GPIO 62, power-delay 200 ms, reset-active 10 ms, reset-delay 100 ms; supply phandles still need rail-name resolution.
 
 ## Packaging into the 64 MiB recovery partition
 
