@@ -1,19 +1,12 @@
-name: Build mainline arm64 kernel (SM8250 baseline)
+name: Build m2091 Linux 7.3.8 kernel + DTB
 
 on:
   workflow_dispatch:
     inputs:
       kernel_ref:
-        description: "Linux tag, branch, or commit (example: v6.12 or master)"
+        description: "linux-stable tag/branch (default v7.3.8)"
         required: true
-        default: "master"
-      config:
-        description: "arm64 config target"
-        required: true
-        default: "defconfig"
-        type: choice
-        options:
-          - defconfig
+        default: "v7.3.8"
 
 permissions:
   contents: read
@@ -36,56 +29,20 @@ jobs:
             device-tree-compiler cpio gzip xz-utils zstd lz4 \
             python3 python3-setuptools
 
-      - name: Fetch Linux source
+      - name: Build Image.gz + sm8250-meizu-m2091.dtb
         env:
-          KERNEL_REF: ${{ inputs.kernel_ref }}
+          KERNEL_TAG: ${{ inputs.kernel_ref }}
+          M2091_OUT_DIR: ${{ github.workspace }}/out
         run: |
           set -euo pipefail
-          if git clone --depth 1 --branch "$KERNEL_REF" https://github.com/torvalds/linux.git linux; then
-            echo "Cloned tag/branch: $KERNEL_REF"
-          else
-            rm -rf linux
-            git init linux
-            git -C linux remote add origin https://github.com/torvalds/linux.git
-            git -C linux fetch --depth 1 origin "$KERNEL_REF"
-            git -C linux checkout --detach FETCH_HEAD
-          fi
-          git -C linux rev-parse HEAD
-
-      - name: Configure arm64 + Qualcomm
-        env:
-          CONFIG_TARGET: ${{ inputs.config }}
-        run: |
-          set -euo pipefail
-          cd linux
-          make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- "$CONFIG_TARGET"
-          ./scripts/config --enable ARCH_QCOM
-          make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- olddefconfig
-          grep -E '^CONFIG_(ARM64|ARCH_QCOM)=' .config
-
-      - name: Build Image.gz and arm64 DTBs
-        run: |
-          set -euo pipefail
-          cd linux
-          make -j"$(nproc)" ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- Image.gz
-          make -j"$(nproc)" ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- dtbs
-
-      - name: Stage SM8250 artifacts
-        run: |
-          set -euo pipefail
-          mkdir -p out/dtbs
-          cp linux/arch/arm64/boot/Image.gz out/Image.gz
-          cp linux/.config out/kernel.config
-          git -C linux rev-parse HEAD > out/kernel-commit.txt
-          find linux/arch/arm64/boot/dts/qcom -maxdepth 1 -type f \( -name 'sm8250*.dtb' -o -name 'kona*.dtb' \) -exec cp {} out/dtbs/ \;
-          ls out/dtbs/*.dtb >/dev/null 2>&1 || { echo "No SM8250/Kona DTB was produced"; exit 1; }
+          sh scripts/build-kernel-m2091.sh
           printf 'Files staged:\n'
-          find out -maxdepth 2 -type f -print | sort
+          find out -maxdepth 3 -type f -print | sort
 
-      - name: Upload boot-chain build artifacts
+      - name: Upload kernel artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: linux-sm8250-${{ github.run_number }}
+          name: linux-m2091-${{ github.run_number }}
           path: out/
           if-no-files-found: error
           retention-days: 14

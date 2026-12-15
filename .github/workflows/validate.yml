@@ -27,4 +27,11 @@ jobs:
         run: make safety-check
 
       - name: ShellCheck
-        run: shellcheck -s sh scripts/m2091_probe.sh scripts/backup_m2091.sh
+        run: |
+          shellcheck -s sh \
+            scripts/m2091_probe.sh \
+            scripts/backup_m2091.sh \
+            scripts/build-initramfs.sh \
+            scripts/build-rootfs.sh \
+            scripts/rootfs-debian-inner.sh \
+            scripts/build-kernel-m2091.sh

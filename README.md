@@ -2,9 +2,9 @@
 
 面向 **魅族 17 Pro（m2091，高通 SM8250 / 骁龙 865）** 的无损双系统工作区：保留现有 Flyme/Android 与 `userdata`，不格式化、不擦除任何用户分区。
 
-> **当前阶段：阶段一（只读探测）+ 阶段二（原厂引导链无损备份）已完成；准备进入阶段三。**
+> **当前阶段：阶段一（只读探测）+ 阶段二（原厂引导链无损备份）已完成；阶段三构建脚手架已生成并锁定 Linux 7.3.8 + Debian arm64 minbase + `custom` Loop Image 方案。**
 > 已通过 fastboot 只读查询与 Android 侧探测确认：m2091 实际为 **A-only 单槽 + 独立 `recovery` 分区（64 MiB）**，不是 A/B 双槽；Bootloader 已解锁；Android 为 Flyme 9.3.1.1A（Android 11），Magisk `su` 可用。因此实际走 **分支 A**（`recovery` 分区 + initramfs 清理 BCB）。脚本仍同时兼容 A-only 与 A/B 设备。
-> 阶段三的内核/initramfs/boot 镜像制作尚未开始；本仓库当前**不包含任何可刷写镜像**，也不要盲目 `fastboot flash`。
+> 阶段三已生成 `build-initramfs.sh`、`build-rootfs.sh`、`build-kernel-m2091.sh`、初始 DTS 与内核配置；**尚未在真机生成/刷写启动镜像**，本仓库当前**不包含任何可刷写镜像**，也不要盲目 `fastboot flash`。
 
 仓库地址：<https://github.com/tangshui9527/meizu17pro-dualboot>
 
@@ -123,17 +123,44 @@ shasum -a 256 -c SHA256SUMS      # macOS
 
 ---
 
+## 阶段三：构建流水线（Linux 7.3.8 + Debian 850 MiB Loop Image）
+
+锁定方案：
+
+- **引导路径（分支 A）**：主线 `Image.gz-dtb` + `initramfs.cpio.gz` 打包后刷入独立 64 MiB `recovery` 分区；`/init` 先清除 `misc` 前 32 字节 BCB command，再拉起 USB ECM/RNDIS + ACM 应急网络（`172.16.42.1/24`）。
+- **Rootfs 载体**：不重新格式化 `custom` 分区；在 `/vendor/custom/linux-rootfs.img` 放置独立 **850 MiB ext4 Loop Image**（Debian arm64 `minbase`，sysvinit，OpenSSH，`usb0` 静态 IP `172.16.42.1/24`，`/tmp`、`/var/log`、`/var/cache/apt/archives` 挂 tmpfs）。
+- **内核**：Linux 稳定版 `v7.3.8` + `sm8250-meizu-m2091.dts`；先打通 UART/pstore、UFS、USB 3.0 Gadget，再增量点亮 AMOLED 与触摸。
+
+脚本用法（均只写主机工作区 `out/`，不会操作手机块设备）：
+
+```bash
+cd ~/test/meizu17pro-dualboot
+make check
+
+# 1) 构建 Debian arm64 Rootfs 850 MiB 镜像（需要 Docker，或 Linux 原生 debootstrap 环境）
+sh scripts/build-rootfs.sh
+
+# 2) 构建静态 BusyBox initramfs（需要 aarch64-linux-gnu-gcc，或指定 BUSYBOX_BIN）
+sh scripts/build-initramfs.sh
+
+# 3) 拉取 Linux v7.3.8 并编译 Image.gz、m2091 DTB、拼接 Image.gz-dtb
+sh scripts/build-kernel-m2091.sh
+```
+
+详细架构、设备树占位与打包注意事项见 `docs/phase-3-notes.md`。
+
+---
+
 ## GitHub Actions
 
-- **Validate scripts**（`.github/workflows/validate.yml`）：每次 push/PR 自动运行 `sh -n`、安全静态检查、`shellcheck`。
-- **Build mainline arm64 kernel (SM8250 baseline)**（`.github/workflows/build-kernel.yml`）：手动 `workflow_dispatch`，从 Torvalds Linux 源码交叉编译 `Image.gz` 和 `sm8250*.dtb`，并上传 artifact。
-  - 该 workflow 目前只产出**通用 SM8250 基线内核与 DTB**，不是 m2091 专用可启动镜像。
-  - m2091 专用 DTS、initramfs（BCB 清理/按键路由）和 boot 镜像打包将在阶段三探测结果确认后加入。
+- **Validate scripts**（`.github/workflows/validate.yml`）：每次 push/PR 自动运行 `sh -n`、安全静态检查和全部脚本的 `shellcheck`。
+- **Build m2091 Linux 7.3.8 kernel + DTB**（`.github/workflows/build-kernel.yml`）：手动 `workflow_dispatch`（默认 `kernel_ref=v7.3.8`），调用 `scripts/build-kernel-m2091.sh` 交叉编译 `Image.gz`、`sm8250-meizu-m2091.dtb` 和 `Image.gz-dtb`，并上传 artifact。
+  - 该 workflow 尚未生成包含 initramfs 的 `recovery.img`；真机刷写前仍需本地用 `mkbootimg` 打包并核验 Boot Header/cmdline。
 
 触发示例（需要本机已登录 `gh`）：
 
 ```bash
-gh workflow run build-kernel.yml -f kernel_ref=master
+gh workflow run build-kernel.yml -f kernel_ref=v7.3.8
 gh run list --workflow=build-kernel.yml
 ```
 
@@ -145,12 +172,21 @@ gh run list --workflow=build-kernel.yml
 │   ├── validate.yml
 │   └── build-kernel.yml
 ├── scripts/
-│   ├── m2091_probe.sh      # 阶段一：Android 只读探测
-│   └── backup_m2091.sh     # 阶段二：宿主机无损备份 + 校验
-├── Makefile                # make check / make syntax / make safety-check
+│   ├── m2091_probe.sh          # 阶段一：Android 只读探测
+│   ├── backup_m2091.sh         # 阶段二：宿主机无损备份 + 校验
+│   ├── build-initramfs.sh      # 阶段三：BusyBox initramfs 构建
+│   ├── build-rootfs.sh         # 阶段三：Debian arm64 Rootfs 镜像构建入口
+│   ├── rootfs-debian-inner.sh  # Debian minbase 容器/原生内部脚本
+│   └── build-kernel-m2091.sh   # 阶段三：Linux v7.3.8 内核 + m2091 DTB
+├── configs/
+│   └── linux-7.3.8-m2091.config
+├── dts/
+│   └── sm8250-meizu-m2091.dts
+├── Makefile                    # make check / make syntax / make safety-check
 ├── docs/
-│   ├── phase-3-notes.md    # 阶段三待确认问题（不提前生成镜像）
-│   └── porting-notes.md    # m2091 主线移植难度与推进顺序备忘
+│   ├── m2091-device-facts.md   # 已脱敏的设备探测事实
+│   ├── phase-3-notes.md        # 阶段三锁定方案、构建与刷写前检查
+│   └── porting-notes.md        # m2091 主线移植难度与推进顺序备忘
 └── README.md
 ```
 
@@ -158,4 +194,4 @@ gh run list --workflow=build-kernel.yml
 
 1. 阶段一只读探测已完成，脱敏结果见 `docs/m2091-device-facts.md`（原始 `m2091-probe-*.txt` 含 IMEI/序列号，未提交）。
 2. 阶段二备份已完成：本地 `backups/m2091-20261216-035727/` 共 7 个分区（`boot`、`dtbo`、`vbmeta`、`vbmeta_system`、`misc`、`recovery`、`persist`），`SHA256SUMS` 全部 `OK`；请另拷一份到离线存储。
-3. 按已确认的 A-only + 独立 `recovery` 路线走分支 A：制作 m2091 设备树、initramfs（BCB 清理与 Rootfs 挂载）和 `recovery` 启动镜像；在验证可启动前不做 `fastboot flash`。
+3. 实际运行阶段三三个构建脚本并修完编译问题；用 `mkbootimg` 生成 `recovery.img` 前，先解析备份的 `recovery.img`/`boot.img` 确认 Boot Header 版本、cmdline 和 AVB 行为。在验证可启动前不做 `fastboot flash`。

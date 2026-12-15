@@ -1,0 +1,235 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * Meizu 17 Pro (m2091 / SM8250 "kona") initial mainline Linux 7.3.8 DTS template.
+ *
+ * STATUS: bring-up template, NOT hardware-verified yet.
+ * Target: Linux v7.3.8 (linux-stable tree).
+ *
+ * Milestone 1 goal: debug UART + ramoops/pstore + UFS + USB 3.0 peripheral
+ * gadget (ECM/RNDIS + ACM) so the initramfs can mount /vendor/custom/linux-rootfs.img.
+ *
+ * The memory layout, ramoops region, PMIC rails and GPIO values below are
+ * placeholders until verified against the m2091 vendor DTBO/kernel source.
+ * Display panel and Synaptics touch are intentionally left as M2/M3 placeholders.
+ */
+
+/dts-v1/;
+
+#include <dt-bindings/gpio/gpio.h>
+#include <dt-bindings/input/input.h>
+#include <dt-bindings/interrupt-controller/irq.h>
+#include <dt-bindings/regulator/qcom,rpmh-regulator.h>
+#include "sm8250.dtsi"
+#include "pm8150.dtsi"
+#include "pm8150b.dtsi"
+#include "pm8150l.dtsi"
+#include "pm8009.dtsi"
+
+/ {
+	model = "Meizu 17 Pro (m2091)";
+	compatible = "meizu,m2091", "qcom,sm8250";
+	chassis-type = "handset";
+
+	aliases {
+		/* Debug UART at 0xa90000 matches earlycon=msm_geni_serial,0xa90000. */
+		serial0 = &uart12;
+	};
+
+	chosen {
+		stdout-path = "serial0:115200n8";
+	};
+
+	/*
+	 * 12 GiB LPDDR5 provisional layout. The bootloader may reserve carveouts;
+	 * verify the real range from /proc/iomem or the stock m2091 DTBO before
+	 * relying on this for daily use.
+	 */
+	memory@80000000 {
+		device_type = "memory";
+		reg = <0x0 0x80000000 0x3 0x00000000>;
+	};
+
+	reserved-memory {
+		/*
+		 * Placeholder ramoops/pstore region. Keep it clear of the early
+		 * firmware regions already reserved in sm8250.dtsi.
+		 * Verify against m2091 /proc/iomem before flashing anything.
+		 */
+		ramoops@9f000000 {
+			compatible = "ramoops";
+			reg = <0x0 0x9f000000 0x0 0x200000>;
+			record-size = <0x10000>;
+			console-size = <0x80000>;
+			pmsg-size = <0x80000>;
+			ftrace-size = <0x0>;
+		};
+	};
+
+	/*
+	 * M1 placeholder fixed rails. These keep the initial template compilable
+	 * and rely on the bootloader leaving PMIC rails on. Replace them with the
+	 * real pm8150/pm8150b/pm8150l RPMh regulator configuration extracted from
+	 * the m2091 vendor kernel/DTBO during bring-up.
+	 */
+	m2091_vreg_l17a_3p0: regulator-l17a-3p0 {
+		compatible = "regulator-fixed";
+		regulator-name = "m2091_l17a_3p0";
+		regulator-min-microvolt = <2960000>;
+		regulator-max-microvolt = <3000000>;
+		regulator-always-on;
+		regulator-boot-on;
+	};
+
+	m2091_vreg_l6a_1p2: regulator-l6a-1p2 {
+		compatible = "regulator-fixed";
+		regulator-name = "m2091_l6a_1p2";
+		regulator-min-microvolt = <1200000>;
+		regulator-max-microvolt = <1200000>;
+		regulator-always-on;
+		regulator-boot-on;
+	};
+
+	m2091_vreg_s4a_1p8: regulator-s4a-1p8 {
+		compatible = "regulator-fixed";
+		regulator-name = "m2091_s4a_1p8";
+		regulator-min-microvolt = <1800000>;
+		regulator-max-microvolt = <1800000>;
+		regulator-always-on;
+		regulator-boot-on;
+	};
+
+	m2091_vreg_l5a_0p88: regulator-l5a-0p88 {
+		compatible = "regulator-fixed";
+		regulator-name = "m2091_l5a_0p88";
+		regulator-min-microvolt = <872000>;
+		regulator-max-microvolt = <880000>;
+		regulator-always-on;
+		regulator-boot-on;
+	};
+
+	m2091_vreg_l9a_1p2: regulator-l9a-1p2 {
+		compatible = "regulator-fixed";
+		regulator-name = "m2091_l9a_1p2";
+		regulator-min-microvolt = <1200000>;
+		regulator-max-microvolt = <1200000>;
+		regulator-always-on;
+		regulator-boot-on;
+	};
+
+	m2091_vreg_l12a_1p8: regulator-l12a-1p8 {
+		compatible = "regulator-fixed";
+		regulator-name = "m2091_l12a_1p8";
+		regulator-min-microvolt = <1800000>;
+		regulator-max-microvolt = <1800000>;
+		regulator-always-on;
+		regulator-boot-on;
+	};
+
+	m2091_vreg_l2a_3p1: regulator-l2a-3p1 {
+		compatible = "regulator-fixed";
+		regulator-name = "m2091_l2a_3p1";
+		regulator-min-microvolt = <3072000>;
+		regulator-max-microvolt = <3100000>;
+		regulator-always-on;
+		regulator-boot-on;
+	};
+
+	m2091_vreg_l18a_0p9: regulator-l18a-0p9 {
+		compatible = "regulator-fixed";
+		regulator-name = "m2091_l18a_0p9";
+		regulator-min-microvolt = <900000>;
+		regulator-max-microvolt = <1000000>;
+		regulator-always-on;
+		regulator-boot-on;
+	};
+
+	/*
+	 * Placeholder key mapping from the generic HDK reference. The stock
+	 * m2091 probe confirmed an input device exposing KEY_VOLUMEUP, but the
+	 * exact GPIO must be extracted from the m2091 vendor DTBO before M2.
+	 */
+	gpio-keys {
+		compatible = "gpio-keys";
+
+		key-volume-up {
+			label = "Volume Up";
+			linux,code = <KEY_VOLUMEUP>;
+			gpios = <&pm8150_gpios 6 GPIO_ACTIVE_LOW>;
+		};
+	};
+};
+
+/* Debug UART console (physical 0xa90000, Android uses console=ttyMSM0). */
+&qupv3_id_1 {
+	status = "okay";
+};
+
+&uart12 {
+	status = "okay";
+};
+
+/* UFS 3.1 storage: required for by-name resolution and /vendor/custom. */
+&ufs_mem_hc {
+	status = "okay";
+
+	vcc-supply = <&m2091_vreg_l17a_3p0>;
+	vcc-max-microamp = <800000>;
+	vccq-supply = <&m2091_vreg_l6a_1p2>;
+	vccq-max-microamp = <800000>;
+	vccq2-supply = <&m2091_vreg_s4a_1p8>;
+	vccq2-max-microamp = <800000>;
+};
+
+&ufs_mem_phy {
+	status = "okay";
+
+	vdda-phy-supply = <&m2091_vreg_l5a_0p88>;
+	vdda-pll-supply = <&m2091_vreg_l9a_1p2>;
+};
+
+/*
+ * USB 3.0 controller at 0xa600000 (wrapper 0xa6f8800). Peripheral mode is
+ * required for the ConfigFS ECM/RNDIS + ACM gadget used by the initramfs.
+ */
+&usb_1 {
+	status = "okay";
+};
+
+&usb_1_dwc3 {
+	dr_mode = "peripheral";
+};
+
+&usb_1_hsphy {
+	status = "okay";
+
+	vdda-pll-supply = <&m2091_vreg_l5a_0p88>;
+	vdda18-supply = <&m2091_vreg_l12a_1p8>;
+	vdda33-supply = <&m2091_vreg_l2a_3p1>;
+};
+
+&usb_1_qmpphy {
+	status = "okay";
+
+	vdda-phy-supply = <&m2091_vreg_l18a_0p9>;
+	vdda-pll-supply = <&m2091_vreg_l9a_1p2>;
+};
+
+/*
+ * M2 placeholder — Meizu AMOLED panel:
+ *   active panel: qcom,mdss_dsi_meizu_amoled_cmd (DSI0, 1080x2340 cmd mode)
+ *   90 / 120 / 60 Hz modes, dis_id=0AB500, dtbo_idx=7
+ *   DT source path in Android:
+ *     /soc/qcom,mdss_mdp@ae00000/qcom,mdss_dsi_meizu_amoled_cmd
+ * Port the vendor panel/DSI initialization sequence into a mainline DRM panel
+ * driver before enabling &mdss / &dsi0 here.
+ */
+
+/*
+ * M2 placeholder — Synaptics touch:
+ *   Android instance: i2c-5, address 0x20 (5-0020), synaptics_dsx_i2c
+ *   mainline controller: &i2c13 at 0xa94000 (qupv3_id_1 / SE5)
+ *   DT node: /soc/i2c@a94000/synaptics_dsx@20
+ *   input device: /dev/input/event4 ("main_touch"), ABS_X 0..1079, ABS_Y 0..2340
+ * Exact interrupt/reset/power GPIOs still need to be extracted from the
+ * m2091 vendor DTBO (properties synaptics,irq-gpio / synaptics,reset-gpio).
+ */
