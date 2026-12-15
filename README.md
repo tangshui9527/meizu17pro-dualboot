@@ -155,13 +155,17 @@ sh scripts/build-kernel-m2091.sh
 
 - **Validate scripts**（`.github/workflows/validate.yml`）：每次 push/PR 自动运行 `sh -n`、安全静态检查和全部脚本的 `shellcheck`。
 - **Build m2091 Linux 7.3.8 kernel + DTB**（`.github/workflows/build-kernel.yml`）：手动 `workflow_dispatch`（默认 `kernel_ref=v7.3.8`），调用 `scripts/build-kernel-m2091.sh` 交叉编译 `Image.gz`、`sm8250-meizu-m2091.dtb` 和 `Image.gz-dtb`，并上传 artifact。
-  - 该 workflow 尚未生成包含 initramfs 的 `recovery.img`；真机刷写前仍需本地用 `mkbootimg` 打包并核验 Boot Header/cmdline。
+- **Build m2091 BusyBox initramfs**（`.github/workflows/build-initramfs.yml`）：交叉编译静态 AArch64 BusyBox 1.36.1 并生成 `initramfs.cpio.gz`（约 1.1 MiB，静态 BusyBox 约 2.1 MiB）。
+- **Build m2091 Debian arm64 rootfs image**（`.github/workflows/build-rootfs.yml`）：在 Ubuntu runner 上用 `ROOTFS_BUILDER=native` + `qemu-user-static` 构建 850 MiB ext4 `linux-rootfs.img`（bookworm minbase + sysvinit，实测已用约 236.5 MiB）。
+- 这些 workflow 尚未生成包含 initramfs 的 `recovery.img`；真机刷写前仍需本地用 `mkbootimg` 打包并核验 Boot Header/cmdline。
 
 触发示例（需要本机已登录 `gh`）：
 
 ```bash
 gh workflow run build-kernel.yml -f kernel_ref=v7.3.8
-gh run list --workflow=build-kernel.yml
+gh workflow run build-initramfs.yml
+gh workflow run build-rootfs.yml
+gh run list --limit 10
 ```
 
 ## 目录结构
@@ -170,7 +174,9 @@ gh run list --workflow=build-kernel.yml
 .
 ├── .github/workflows/
 │   ├── validate.yml
-│   └── build-kernel.yml
+│   ├── build-kernel.yml
+│   ├── build-initramfs.yml
+│   └── build-rootfs.yml
 ├── scripts/
 │   ├── m2091_probe.sh          # 阶段一：Android 只读探测
 │   ├── backup_m2091.sh         # 阶段二：宿主机无损备份 + 校验

@@ -239,8 +239,9 @@
  *   synaptics,irq-gpio   -> TLMM (pinctrl@f000000) GPIO 63
  *   synaptics,reset-gpio -> TLMM GPIO 62 (active high from vendor flags)
  *   power-delay 200 ms, reset-active 10 ms, reset-delay 100 ms
- *   supplies: avdd-supply = pm8150 LDO? (phandle 0x379), vdd-supply = 0x37f
+ *   supplies: avdd-supply = PM8150 LDO13 (regulator-pm8150-l13),
+ *             vdd-supply  = PM8150A LDO1 (rpmh-regulator-ldoc1/regulator-pm8150a-l1)
  *   touch panel phandle points at qcom,mdss_dsi_meizu_amoled_cmd
- * Remaining M2 work: identify the exact PMIC rail labels for the two supply
- * phandles and port the vendor panel init sequence to a mainline driver.
+ * Remaining M2 work: map the rail names to mainline pm8150/pm8150l/pm8009
+ * regulator labels and port the vendor panel init sequence to a mainline driver.
  */

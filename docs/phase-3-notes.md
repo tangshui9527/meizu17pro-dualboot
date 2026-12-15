@@ -118,7 +118,7 @@ DTS M1 template state:
 - Memory: real stock m2091 DT memory/reg layout (8 GiB): `0x80000000 + 0x3bb00000`, `0xc0000000 + 0xc0000000`, `0x180000000 + 0x100000000`.
 - Key: stock m2091 DT confirms volume-up on `&pm8150_gpios 6`, active low, `KEY_VOLUMEUP`, 15 ms debounce, wakeup.
 - PMIC fixed rails remain provisional until verified against the vendor DTBO/regulator list.
-- Panel and touch are intentionally commented as M2 placeholders: panel `qcom,mdss_dsi_meizu_amoled_cmd` (1080x2340, 90/120/60 Hz cmd mode); touch Synaptics `synaptics_dsx_i2c` at Android I2C-5 `0x20`, which maps to mainline `&i2c13` at `0xa94000` (physical `/soc/i2c@a94000/synaptics_dsx@20`), input `/dev/input/event4`. Stock DT shows touch IRQ = TLMM GPIO 63, reset = TLMM GPIO 62, power-delay 200 ms, reset-active 10 ms, reset-delay 100 ms; supply phandles still need rail-name resolution.
+- Panel and touch are intentionally commented as M2 placeholders: panel `qcom,mdss_dsi_meizu_amoled_cmd` (1080x2340, 90/120/60 Hz cmd mode); touch Synaptics `synaptics_dsx_i2c` at Android I2C-5 `0x20`, which maps to mainline `&i2c13` at `0xa94000` (physical `/soc/i2c@a94000/synaptics_dsx@20`), input `/dev/input/event4`. Stock DT shows touch IRQ = TLMM GPIO 63, reset = TLMM GPIO 62, power-delay 200 ms, reset-active 10 ms, reset-delay 100 ms; touch supplies are PM8150 LDO13 (`avdd-supply`) and PM8150A LDO1 (`vdd-supply`).
 
 ## Packaging into the 64 MiB recovery partition
 
