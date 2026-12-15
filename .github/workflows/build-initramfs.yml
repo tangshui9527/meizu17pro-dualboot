@@ -24,7 +24,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             build-essential gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu \
-            bzip2 cpio gzip python3
+            libc6-dev-arm64-cross bzip2 cpio gzip python3
 
       - name: Build static AArch64 BusyBox initramfs
         env:
