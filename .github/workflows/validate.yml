@@ -1,0 +1,30 @@
+name: Validate scripts
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  shellcheck:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install shellcheck
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends shellcheck
+
+      - name: Shell syntax
+        run: make syntax
+
+      - name: Safety static check
+        run: make safety-check
+
+      - name: ShellCheck
+        run: shellcheck -s sh scripts/m2091_probe.sh scripts/backup_m2091.sh

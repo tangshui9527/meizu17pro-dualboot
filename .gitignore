@@ -1,0 +1,14 @@
+# Local backups must never be committed (usually hundreds of MB)
+backups/
+*.img
+*.img.part
+*.bin
+m2091-probe-*.txt
+probe-*.txt
+
+# Build/workspace output
+out/
+build/
+linux/
+.cache/
+.DS_Store
