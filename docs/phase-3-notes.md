@@ -139,6 +139,13 @@ Expected inputs after builds:
 
 Package with `mkbootimg` using header v2 / page size 4096 / offsets above / stock cmdline, verify the output is <= 64 MiB, and preferably test with `fastboot boot` before ever flashing `recovery`. Do not flash `boot` or any Android partition.
 
+## Verified local build artifacts (2026-12-16, in ignored `out/`)
+
+- `out/kernel/`: Linux `v7.3.8` commit `5c986616994475d0e5f56f22dfddd2fadcd2c07b`, `Image.gz` 15,839,304 bytes, `sm8250-meizu-m2091.dtb` 116,497 bytes, `Image.gz-dtb` exact concatenation (15,955,801 bytes), `kernel.config` with all required symbols `=y`.
+- `out/initramfs.cpio.gz`: 1.1 MiB, static AArch64 BusyBox 1.36.1 (2.1 MiB), cpio newc/gzip valid.
+- `out/linux-rootfs.img`: 850 MiB (891,289,600 bytes), ext4 label `linux-rootfs`, Debian bookworm arm64 minbase + sysvinit, populated tree 242,620 KiB, used blocks ~236.5 MiB, SHA-256 `d0d175738c753e4abf96eee119c8912560dbf1967769f4b6dc69878466c5880d`.
+- Artifacts are intentionally gitignored; CI can regenerate them via the three build workflows.
+
 ## Safety and rollback
 
 - **userdata is strictly off-limits** — no format, resize, mount, or write.
