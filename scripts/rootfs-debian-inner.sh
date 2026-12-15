@@ -43,7 +43,7 @@ esac
 [ ! -b "$OUT_IMG" ] || die "refusing to write to block device: $OUT_IMG"
 
 apt-get update
-apt-get install -y --no-install-recommends debootstrap e2fsprogs ca-certificates
+apt-get install -y --no-install-recommends debootstrap debian-archive-keyring e2fsprogs ca-certificates
 
 HOST_ARCH=$(dpkg --print-architecture 2>/dev/null || echo unknown)
 QEMU_BIN=""
@@ -70,7 +70,7 @@ cp /etc/resolv.conf "$ROOTFS/etc/resolv.conf"
 
 if [ -n "$QEMU_BIN" ]; then
     cp "$QEMU_BIN" "$ROOTFS/usr/bin/qemu-aarch64-static"
-    chroot "$ROOTFS" /usr/bin/qemu-aarch64-static /debootstrap/debootstrap --second-stage
+    chroot "$ROOTFS" /usr/bin/qemu-aarch64-static /bin/sh /debootstrap/debootstrap --second-stage
 else
     chroot "$ROOTFS" /debootstrap/debootstrap --second-stage
 fi
@@ -98,6 +98,14 @@ path-exclude /usr/share/locale/*
 path-include /usr/share/locale/en*
 path-include /usr/share/locale/C*
 EOF
+
+# Prevent package postinst scripts from starting daemons during the chroot build.
+mkdir -p "$ROOTFS/usr/sbin"
+cat > "$ROOTFS/usr/sbin/policy-rc.d" <<'EOF'
+#!/bin/sh
+exit 101
+EOF
+chmod 755 "$ROOTFS/usr/sbin/policy-rc.d"
 
 # Core packages requested for the 850 MiB debug/network rootfs.
 # sysvinit-core is chosen instead of systemd for a smaller, simpler headless rootfs.
@@ -240,7 +248,8 @@ if [ "$ROOTFS_KIB" -gt $(( (ROOTFS_SIZE_MB - 64) * 1024 )) ]; then
 fi
 
 rm -f "$PART_IMG" "$OUT_IMG" "$OUT_IMG.sha256"
-mke2fs -t ext4 -F -L linux-rootfs -m 1 -d "$ROOTFS" "$PART_IMG" "${ROOTFS_SIZE_MB}M"
+truncate -s "${ROOTFS_SIZE_MB}M" "$PART_IMG"
+mke2fs -t ext4 -F -L linux-rootfs -m 1 -d "$ROOTFS" "$PART_IMG"
 e2fsck -fn "$PART_IMG"
 
 EXPECTED_BYTES=$((ROOTFS_SIZE_MB * 1048576))
