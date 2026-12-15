@@ -41,14 +41,14 @@ These facts were collected **read-only** with `fastboot getvar all` while the ph
 5. `Vol+ + Power` or `reboot recovery`: Bootloader enters `recovery` → mainline Linux.
 6. `reboot` inside Linux: clear BCB and reboot back to Android.
 
-## Inputs still required from Android userspace
+## Android userspace probe results (collected)
 
-The phone is currently in fastboot, so the Android-side probe could not run yet. After booting back into Flyme with wireless adb enabled, collect:
+The phone booted back into Flyme and was probed read-only over wireless adb with Magisk `su`. Sanitized details are in `docs/m2091-device-facts.md`:
 
-1. `ro.boot.slot_suffix` (expected empty) and `/proc/cmdline`.
-2. `/dev/block/by-name` and `/dev/block/mapper` map + free space of `cache` / candidate rootfs partitions.
-3. Panel name / DSI properties, touch controller I2C/SPI address, IRQ/reset GPIO hints from DT and input devices.
-4. `persist` backup decision and root availability (`su`).
+1. `ro.boot.slot_suffix` is empty (confirmed A-only); `/proc/cmdline` reports Meizu panel `qcom,mdss_dsi_meizu_amoled_cmd`, `dtbo_idx=7`, `dtb_idx=2`, UFS `1d84000.ufshc`, USB controller `a600000.dwc3`.
+2. `super` dynamic partitions: `system` 4.00 GiB, `vendor` 828.88 MiB, `system_ext` 438.67 MiB, no `product`. `cache` (512 MiB ext4) is mounted at `/cache` with ~496 MiB free; `custom` (1 GiB ext4) is mounted at `/vendor/custom` with ~951 MiB free — neither is currently unmounted/idle.
+3. Panel: 1080x2340, 90/120/60 Hz cmd mode, DT node `qcom,mdss_mdp@ae00000/qcom,mdss_dsi_meizu_amoled_cmd`; touch: Synaptics `synaptics_dsx_i2c` at I2C-5 `0x20`, input `/dev/input/event4`; keys: `gpio-keys` `event3` (`KEY_VOLUMEUP`), `qpnp_pon` `event0` (`KEY_POWER` + `KEY_VOLUMEDOWN`).
+4. Root is available through Magisk `su`. The verified backup is in local `backups/m2091-20261216-035727/` with 7 partitions (`boot`, `dtbo`, `vbmeta`, `vbmeta_system`, `misc`, `recovery`, `persist`), all SHA-256 checks `OK`.
 
 ## Hard constraints
 

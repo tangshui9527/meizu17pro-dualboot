@@ -23,7 +23,7 @@ OUT=${1:-"$BACKUP_ROOT/m2091-$STAMP"}
 
 # Supports both A-only (m2091: single boot/dtbo/vbmeta/recovery) and A/B layouts.
 # Explicitly excludes userdata, super, metadata.
-CANDIDATES="boot boot_a boot_b vendor_boot_a vendor_boot_b init_boot_a init_boot_b dtbo dtbo_a dtbo_b vbmeta vbmeta_a vbmeta_b vbmeta_system vbmeta_system_a vbmeta_system_b misc recovery recovery_a recovery_b"
+CANDIDATES="boot boot_a boot_b vendor_boot_a vendor_boot_b init_boot_a init_boot_b dtbo dtbo_a dtbo_b vbmeta vbmeta_a vbmeta_b vbmeta_system vbmeta_system_a vbmeta_system_b misc recovery recovery_a recovery_b persist"
 
 die() {
     printf 'ERROR: %s\n' "$*" >&2
@@ -100,20 +100,21 @@ fi
 printf 'Root mode: %s\n' "$ROOT_MODE"
 
 run_root() {
-    # $1 must not contain single quotes.
+    # $1 must not contain single quotes. Redirect stdin so adb cannot consume the caller's loop input.
     if [ "$ROOT_MODE" = "direct" ]; then
-        adb shell "$1"
+        adb shell "$1" < /dev/null
     else
-        adb shell "su -c '$1'"
+        adb shell "su -c '$1'" < /dev/null
     fi
 }
 
 stream_root() {
     # Stream raw bytes from the device to stdout; $1 must not contain single quotes.
+    # stdin is /dev/null so adb exec-out cannot eat the partition-list file used by the loop.
     if [ "$ROOT_MODE" = "direct" ]; then
-        adb exec-out "$1"
+        adb exec-out "$1" < /dev/null
     else
-        adb exec-out "su -c '$1'"
+        adb exec-out "su -c '$1'" < /dev/null
     fi
 }
 
@@ -196,7 +197,7 @@ slot=$(adb shell getprop ro.boot.slot_suffix 2>/dev/null | tr -d '\r\n')
 } > "$OUT/partition-sizes.tsv"
 
 # --- Stream each partition, verify size + SHA-256 against the device --------
-while IFS="$TAB" read -r p expected; do
+while IFS="$TAB" read -r p expected <&3; do
     dev="/dev/block/by-name/$p"
     img_part="$OUT/$p.img.part"
     img="$OUT/$p.img"
@@ -223,7 +224,7 @@ while IFS="$TAB" read -r p expected; do
     mv "$img_part" "$img"
     printf '%s  %s.img\n' "$host_sha" "$p" >> "$OUT/SHA256SUMS"
     printf '%s\t%s\t%s\n' "$p" "$expected" "$dev" >> "$OUT/partition-sizes.tsv"
-done < "$TMP"
+done 3< "$TMP"
 
 printf '\nBackup complete. Files:\n'
 ls -lh "$OUT"

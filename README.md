@@ -2,9 +2,9 @@
 
 面向 **魅族 17 Pro（m2091，高通 SM8250 / 骁龙 865）** 的无损双系统工作区：保留现有 Flyme/Android 与 `userdata`，不格式化、不擦除任何用户分区。
 
-> **当前阶段：阶段一（只读探测）+ 阶段二（原厂引导链无损备份）。**
-> 已通过 fastboot 只读查询确认：m2091 实际为 **A-only 单槽 + 独立 `recovery` 分区（64 MiB）**，不是 A/B 双槽；Bootloader 已解锁。因此实际走 **分支 A**（`recovery` 分区 + initramfs 清理 BCB）。脚本仍同时兼容 A-only 与 A/B 设备。
-> 阶段三的内核/initramfs/boot 镜像制作必须等 Android 侧探测结果确认后再进行；本仓库当前**不包含任何可刷写镜像**，也不要盲目 `fastboot flash`。
+> **当前阶段：阶段一（只读探测）+ 阶段二（原厂引导链无损备份）已完成；准备进入阶段三。**
+> 已通过 fastboot 只读查询与 Android 侧探测确认：m2091 实际为 **A-only 单槽 + 独立 `recovery` 分区（64 MiB）**，不是 A/B 双槽；Bootloader 已解锁；Android 为 Flyme 9.3.1.1A（Android 11），Magisk `su` 可用。因此实际走 **分支 A**（`recovery` 分区 + initramfs 清理 BCB）。脚本仍同时兼容 A-only 与 A/B 设备。
+> 阶段三的内核/initramfs/boot 镜像制作尚未开始；本仓库当前**不包含任何可刷写镜像**，也不要盲目 `fastboot flash`。
 
 仓库地址：<https://github.com/tangshui9527/meizu17pro-dualboot>
 
@@ -62,6 +62,9 @@ cd ~/test/meizu17pro-dualboot
 chmod +x scripts/m2091_probe.sh scripts/backup_m2091.sh
 sh scripts/backup_m2091.sh
 
+# 如果电脑上同时连着多台 adb 设备，指定目标序列号：
+# ANDROID_SERIAL=192.168.31.17:5555 sh scripts/backup_m2091.sh
+
 # 或指定输出目录：
 # sh scripts/backup_m2091.sh ~/m2091-backups/original-$(date +%Y%m%d)
 ```
@@ -77,6 +80,7 @@ sh scripts/backup_m2091.sh
 | AVB 校验（实际存在的） | `vbmeta`、`vbmeta_a`、`vbmeta_b`、`vbmeta_system`、`vbmeta_system_a`、`vbmeta_system_b` |
 | BCB / 启动控制 | `misc` |
 | 独立 Recovery（m2091 实际存在） | `recovery`、`recovery_a`、`recovery_b` |
+| 校准数据（额外安全备份） | `persist` |
 
 每个分区执行的核心只读数据通路（脚本内部等价于）：
 
@@ -152,6 +156,6 @@ gh run list --workflow=build-kernel.yml
 
 ## 下一步
 
-1. 在手机上执行阶段一并回传 `m2091-probe-*.txt`。
-2. 在同一台手机执行阶段二备份，确认 `SHA256SUMS` 全部 `OK`。
-3. 按已确认的 A-only + 独立 `recovery` 路线走分支 A：先完成备份校验，再制作 m2091 设备树、initramfs（BCB 清理与 Rootfs 挂载）和 `recovery` 启动镜像。
+1. 阶段一只读探测已完成，脱敏结果见 `docs/m2091-device-facts.md`（原始 `m2091-probe-*.txt` 含 IMEI/序列号，未提交）。
+2. 阶段二备份已完成：本地 `backups/m2091-20261216-035727/` 共 7 个分区（`boot`、`dtbo`、`vbmeta`、`vbmeta_system`、`misc`、`recovery`、`persist`），`SHA256SUMS` 全部 `OK`；请另拷一份到离线存储。
+3. 按已确认的 A-only + 独立 `recovery` 路线走分支 A：制作 m2091 设备树、initramfs（BCB 清理与 Rootfs 挂载）和 `recovery` 启动镜像；在验证可启动前不做 `fastboot flash`。

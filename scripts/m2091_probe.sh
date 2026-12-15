@@ -57,7 +57,9 @@ part_bytes_from_path() {
     case "$p_sectors" in
         ''|*[!0-9]*) return 1 ;;
     esac
-    printf '%s\n' $((p_sectors * 512))
+    # awk uses floating point (exact up to 2^53), avoiding Android mksh 32-bit arithmetic overflow
+    p_bytes=$(awk -v s="$p_sectors" 'BEGIN { printf "%.0f\n", s * 512 }')
+    printf '%s\n' "$p_bytes"
 }
 
 # Print size in bytes for a partition found in by-name first, then mapper.
@@ -217,8 +219,16 @@ done
 [ "$drm_found" -eq 1 ] || printf '(no DRM connector entries)\n'
 
 sub "Device-tree panel / DSI / touch properties"
-if [ -d /proc/device-tree ]; then
-    find /proc/device-tree -maxdepth 8 -type f \( \
+if [ -d /sys/firmware/devicetree/base ]; then
+    DT_ROOT=/sys/firmware/devicetree/base
+elif [ -d /proc/device-tree ]; then
+    DT_ROOT=/proc/device-tree
+else
+    DT_ROOT=""
+fi
+if [ -n "$DT_ROOT" ]; then
+    printf 'dt_root=%s\n' "$DT_ROOT"
+    find "$DT_ROOT" -maxdepth 8 -type f \( \
         -name 'qcom,mdss-dsi-panel-name' -o \
         -name 'qcom,mdss-dsi-panel-type' -o \
         -name 'qcom,mdss-dsi-panel-framerate' -o \
@@ -238,7 +248,7 @@ if [ -d /proc/device-tree ]; then
     done
 
     sub "Device-tree compatible strings matching display/touch keywords"
-    find /proc/device-tree -maxdepth 7 -type f -name compatible 2>/dev/null | while IFS= read -r dt_file; do
+    find "$DT_ROOT" -maxdepth 7 -type f -name compatible 2>/dev/null | while IFS= read -r dt_file; do
         dt_value=$(tr '\0' '|' < "$dt_file" 2>/dev/null)
         case "$dt_value" in
             *dsi*|*panel*|*goodix*|*focaltech*|*synaptics*|*novatek*|*himax*|*touch*|*ts*)
@@ -247,7 +257,7 @@ if [ -d /proc/device-tree ]; then
         esac
     done | head -n 120
 else
-    printf '(/proc/device-tree not available)\n'
+    printf '(/sys/firmware/devicetree/base and /proc/device-tree not available)\n'
 fi
 
 sub "Display / panel related dmesg"
@@ -280,7 +290,10 @@ done
 sub "I2C / SPI device + driver bindings (touch controllers usually appear here)"
 for bus_dev in /sys/bus/i2c/devices/* /sys/bus/spi/devices/*; do
     [ -e "$bus_dev" ] || continue
-    b_name=$(tr -d '\r\n' < "$bus_dev/name" 2>/dev/null)
+    b_name=""
+    if [ -r "$bus_dev/name" ]; then
+        b_name=$(tr -d '\r\n' < "$bus_dev/name" 2>/dev/null)
+    fi
     b_driver=$(readlink "$bus_dev/driver" 2>/dev/null)
     b_driver=${b_driver##*/}
     printf '%s name="%s" driver="%s"\n' "${bus_dev##*/}" "$b_name" "${b_driver:-none}"
