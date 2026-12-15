@@ -122,12 +122,22 @@ DTS M1 template state:
 
 ## Packaging into the 64 MiB recovery partition
 
+### Stock m2091 `recovery.img` header facts (read from verified backup)
+
+Parsed from `backups/m2091-20261216-035727/recovery.img` on 2026-12-16:
+
+- Android boot header **version 2**, page size **4096**, header_size **1660**.
+- `kernel_addr = 0x8000`, `ramdisk_addr = 0x01000000`, `tags_addr = 0x100`, `second = 0`.
+- Stock cmdline: `console=ttyMSM0,115200n8 earlycon=msm_geni_serial,0xa90000 androidboot.hardware=qcom androidboot.console=ttyMSM0 androidboot.memcg=1 lpm_levels.sleep_disabled=1 video=vfb:640x400,bpp=32,memsize=3072000 msm_rtb.filter=0x237 service_locator.enable=1 androidboot.usbcontroller=a600000.dwc3 swiotlb=2048 loop.max_part=7 cgroup.memory=nokmem,nosocket reboot=panic_warm buildvariant=user`
+- Stock recovery carries a separate **dtb** section (`dtb_size = 1,574,079`, `dtb_addr = 0x01f00000`) and a separate **recovery_dtbo** section (`recovery_dtbo_size = 2,215,999`, `recovery_dtbo_offset = 0x036e3000`); file is padded to the full 64 MiB partition.
+- Therefore packaging must decide explicitly whether to pass `--dtb sm8250-meizu-m2091.dtb` (stock layout) or use the kernel-appended `Image.gz-dtb`, and whether to retain/zero `recovery_dtbo`. Validate with `fastboot boot` before ever flashing `recovery`.
+
 Expected inputs after builds:
 
-- `out/kernel/Image.gz-dtb` = `Image.gz` followed by `sm8250-meizu-m2091.dtb`
+- `out/kernel/Image.gz-dtb` = `Image.gz` followed by `sm8250-meizu-m2091.dtb` (and `sm8250-meizu-m2091.dtb` separately)
 - `out/initramfs.cpio.gz`
 
-For a Qualcomm/Android boot image, the existing stock `recovery.img` header from the verified backup (`backups/m2091-*/recovery.img`) uses page size 4096, kernel offset `0x8000`, ramdisk offset `0x1000000`, and cmdline starting with `console=ttyMSM0,115200n8 earlycon=msm_geni_serial,0xa90000 ...`. Package with `mkbootimg` using the same header version/offsets/header fields as the stock backup, verify the output is <= 64 MiB, and preferably test with `fastboot boot` before ever flashing `recovery`. Do not flash `boot` or any Android partition.
+Package with `mkbootimg` using header v2 / page size 4096 / offsets above / stock cmdline, verify the output is <= 64 MiB, and preferably test with `fastboot boot` before ever flashing `recovery`. Do not flash `boot` or any Android partition.
 
 ## Safety and rollback
 
