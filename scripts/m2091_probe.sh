@@ -178,7 +178,7 @@ cat /proc/partitions 2>/dev/null || echo '(unreadable)'
 
 sub "Boot / slot / recovery / storage candidates (metadata only; NO content is read)"
 printf '%-18s %14s %12s\n' "NAME" "BYTES" "HUMAN"
-for cand in boot_a boot_b recovery recovery_a recovery_b vendor_boot_a vendor_boot_b init_boot_a init_boot_b dtbo_a dtbo_b vbmeta vbmeta_a vbmeta_b vbmeta_system vbmeta_system_a vbmeta_system_b misc cache system_a system_b vendor_a vendor_b product_a product_b super userdata; do
+for cand in boot boot_a boot_b recovery recovery_a recovery_b vendor_boot_a vendor_boot_b init_boot_a init_boot_b dtbo dtbo_a dtbo_b vbmeta vbmeta_a vbmeta_b vbmeta_system vbmeta_system_a vbmeta_system_b misc cache system system_a system_b vendor vendor_a vendor_b product product_a product_b super custom vm-system vm-linux userdata; do
     cand_bytes=$(part_size_by_name "$cand" 2>/dev/null || true)
     if [ -n "$cand_bytes" ]; then
         printf '%-18s %14s %12s\n' "$cand" "$cand_bytes" "$(human_bytes "$cand_bytes")"
@@ -317,18 +317,32 @@ has_ab_boot=0
 if part_size_by_name boot_a >/dev/null 2>&1 && part_size_by_name boot_b >/dev/null 2>&1; then
     has_ab_boot=1
 fi
+has_single_boot=0
+if part_size_by_name boot >/dev/null 2>&1; then
+    has_single_boot=1
+fi
 printf 'has_boot_a_and_boot_b=%s\n' "$has_ab_boot"
+printf 'has_single_boot=%s\n' "$has_single_boot"
+if [ "$has_ab_boot" -eq 1 ]; then
+    printf 'slot_layout=A/B\n'
+elif [ "$has_single_boot" -eq 1 ]; then
+    printf 'slot_layout=A-only (single boot; no _a/_b slot pair)\n'
+else
+    printf 'slot_layout=unknown\n'
+fi
 
 if [ "$has_dedicated_recovery" -eq 1 ]; then
-    printf 'recovery_arch_hint=dedicated recovery partition found -> inspect branch A feasibility\n'
+    printf 'recovery_arch_hint=dedicated recovery partition found -> branch A candidate (mkbootimg into recovery + BCB cleanup in initramfs)\n'
 elif [ "$has_ab_boot" -eq 1 ]; then
     printf 'recovery_arch_hint=no dedicated recovery found; A/B boot pair exists -> likely Recovery-as-Boot / ramdisk path (branch B candidate)\n'
+elif [ "$has_single_boot" -eq 1 ]; then
+    printf 'recovery_arch_hint=no dedicated recovery and no A/B pair; single boot only -> inspect boot ramdisk/init policy before choosing a path\n'
 else
     printf 'recovery_arch_hint=unclear; inspect partition table above\n'
 fi
 
 printf '\nKey storage/rootfs candidates (sizes only):\n'
-for key_name in cache system_b vendor_b product_b system_a vendor_a product_a userdata; do
+for key_name in cache custom vm-system vm-linux system_b vendor_b product_b system_a vendor_a product_a system vendor product userdata; do
     key_bytes=$(part_size_by_name "$key_name" 2>/dev/null || true)
     if [ -n "$key_bytes" ]; then
         printf '  %-12s present  %s bytes (%s)\n' "$key_name" "$key_bytes" "$(human_bytes "$key_bytes")"

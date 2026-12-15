@@ -3,7 +3,8 @@
 面向 **魅族 17 Pro（m2091，高通 SM8250 / 骁龙 865）** 的无损双系统工作区：保留现有 Flyme/Android 与 `userdata`，不格式化、不擦除任何用户分区。
 
 > **当前阶段：阶段一（只读探测）+ 阶段二（原厂引导链无损备份）。**
-> 阶段三的内核/initramfs/boot 镜像制作必须等阶段一探测结果确认后再进行；本仓库当前**不包含任何可刷写镜像**，也不要盲目 `fastboot flash`。
+> 已通过 fastboot 只读查询确认：m2091 实际为 **A-only 单槽 + 独立 `recovery` 分区（64 MiB）**，不是 A/B 双槽；Bootloader 已解锁。因此实际走 **分支 A**（`recovery` 分区 + initramfs 清理 BCB）。脚本仍同时兼容 A-only 与 A/B 设备。
+> 阶段三的内核/initramfs/boot 镜像制作必须等 Android 侧探测结果确认后再进行；本仓库当前**不包含任何可刷写镜像**，也不要盲目 `fastboot flash`。
 
 仓库地址：<https://github.com/tangshui9527/meizu17pro-dualboot>
 
@@ -42,9 +43,9 @@ adb shell "su -c 'sh /data/local/tmp/m2091_probe.sh'" > "m2091-probe-$(date +%Y%
 
 脚本会输出：
 
-1. 活跃/空闲 A/B 槽位（`ro.boot.slot_suffix` 及 `/proc/cmdline` 回退解析）。
+1. 槽位信息（`ro.boot.slot_suffix` 及 `/proc/cmdline` 回退解析；m2091 预期为空，即单槽）。
 2. `/dev/block/by-name/` 全量映射与大小（字节 + 人类可读），以及 `/dev/block/mapper/` 动态逻辑分区、`/proc/partitions`。
-3. 是否存在 `recovery` / `recovery_a` / `recovery_b`，并给出分支 A/B 的初步提示（仅提示，不代替人工确认）。
+3. 是否存在 `recovery` / `recovery_a` / `recovery_b`，并判断 A-only / A/B 槽位布局与分支提示（仅提示，不代替人工确认）。
 4. `boot_a`、`boot_b`、`dtbo_*`、`vbmeta*`、`misc`、`cache`、`system_b`、`vendor_b`、`product_b` 等候选容量（只读元数据，不读内容；`userdata` 只显示边界大小，绝不使用）。
 5. `/proc/cmdline`、DRM connector、`/sys/class/graphics/fb0`、设备树面板节点、`dmesg` 面板/触摸关键字、`/proc/bus/input/devices`、`getevent -pl`、I2C/SPI 驱动绑定。
 
@@ -65,16 +66,17 @@ sh scripts/backup_m2091.sh
 # sh scripts/backup_m2091.sh ~/m2091-backups/original-$(date +%Y%m%d)
 ```
 
-脚本会按设备实际存在的分区，备份以下引导链分区：
+脚本会按设备实际存在的分区，备份以下引导链分区（同时覆盖 A-only 单槽与 A/B 双槽命名）：
 
 | 分类 | 分区 |
 |---|---|
-| 主引导（双槽） | `boot_a`、`boot_b` |
+| 主引导（单槽） | `boot` |
+| 主引导（双槽，如有） | `boot_a`、`boot_b` |
 | 供应商引导（如有） | `vendor_boot_a`、`vendor_boot_b`、`init_boot_a`、`init_boot_b` |
-| DTBO（双槽） | `dtbo_a`、`dtbo_b` |
+| DTBO | `dtbo`、`dtbo_a`、`dtbo_b` |
 | AVB 校验（实际存在的） | `vbmeta`、`vbmeta_a`、`vbmeta_b`、`vbmeta_system`、`vbmeta_system_a`、`vbmeta_system_b` |
 | BCB / 启动控制 | `misc` |
-| 独立 Recovery（如有） | `recovery`、`recovery_a`、`recovery_b` |
+| 独立 Recovery（m2091 实际存在） | `recovery`、`recovery_a`、`recovery_b` |
 
 每个分区执行的核心只读数据通路（脚本内部等价于）：
 
@@ -152,4 +154,4 @@ gh run list --workflow=build-kernel.yml
 
 1. 在手机上执行阶段一并回传 `m2091-probe-*.txt`。
 2. 在同一台手机执行阶段二备份，确认 `SHA256SUMS` 全部 `OK`。
-3. 根据探测结果确定分支 A（独立 `recovery` 分区）或分支 B（Recovery-as-Boot + `kexec`），再制作 initramfs / 设备树 / boot 镜像。
+3. 按已确认的 A-only + 独立 `recovery` 路线走分支 A：先完成备份校验，再制作 m2091 设备树、initramfs（BCB 清理与 Rootfs 挂载）和 `recovery` 启动镜像。

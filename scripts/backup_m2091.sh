@@ -21,8 +21,9 @@ BACKUP_ROOT=${M2091_BACKUP_ROOT:-"$REPO_DIR/backups"}
 STAMP=$(date +%Y%m%d-%H%M%S)
 OUT=${1:-"$BACKUP_ROOT/m2091-$STAMP"}
 
-# Boot-chain partitions only. Explicitly excludes userdata, super, metadata.
-CANDIDATES="boot_a boot_b vendor_boot_a vendor_boot_b init_boot_a init_boot_b dtbo_a dtbo_b vbmeta vbmeta_a vbmeta_b vbmeta_system vbmeta_system_a vbmeta_system_b misc recovery recovery_a recovery_b"
+# Supports both A-only (m2091: single boot/dtbo/vbmeta/recovery) and A/B layouts.
+# Explicitly excludes userdata, super, metadata.
+CANDIDATES="boot boot_a boot_b vendor_boot_a vendor_boot_b init_boot_a init_boot_b dtbo dtbo_a dtbo_b vbmeta vbmeta_a vbmeta_b vbmeta_system vbmeta_system_a vbmeta_system_b misc recovery recovery_a recovery_b"
 
 die() {
     printf 'ERROR: %s\n' "$*" >&2
@@ -73,7 +74,7 @@ product=$(adb shell getprop ro.product.device 2>/dev/null | tr -d '\r\n')
 model=$(adb shell getprop ro.product.model 2>/dev/null | tr -d '\r\n')
 android_release=$(adb shell getprop ro.build.version.release 2>/dev/null | tr -d '\r\n')
 case "$product:$model" in
-    *m2091*|*M2091*|*17\ Pro*|*17Pro*)
+    *m2091*|*M2091*|*17\ Pro*|*17Pro*|*meizu17Pro*|*meizu_17Pro*|*M091Q*|*M091M*)
         ;;
     *)
         if [ "${M2091_ALLOW_ANY_DEVICE:-0}" != "1" ]; then

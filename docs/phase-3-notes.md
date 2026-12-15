@@ -1,27 +1,57 @@
-# Phase 3 notes (do not build flashable images yet)
+# Phase 3 notes — confirmed m2091 fastboot facts
 
-This file records the decision points that depend on the real probe output from `scripts/m2091_probe.sh`.
+These facts were collected **read-only** with `fastboot getvar all` while the phone was in fastboot mode on 2026-12-16. No partition was flashed, erased, or modified.
 
-## Branch selection gate
+## Confirmed hardware / bootloader state
 
-- **Branch A candidate:** at least one of `recovery`, `recovery_a`, `recovery_b` exists in `/dev/block/by-name`.
-  - Plan: `mkbootimg` package mainline `Image.gz-dtb` + custom initramfs into the recovery slot(s).
-  - Initramfs early logic: detect dedicated Linux entry signal, clear `misc` BCB (`boot-recovery` field) before handing off, mount an unused non-encrypted partition (candidate: inactive `system_b` after verifying it is not required by Android), or fall back to `tmpfs`.
-- **Branch B candidate:** no dedicated recovery partition, but `boot_a` and `boot_b` exist (Recovery-as-Boot / ramdisk routing).
-  - Plan: modify the active `boot` ramdisk early init, read `/dev/input/event*` for `KEY_VOLUMEUP`, and if held, `kexec` into a mainline Linux kernel stored in an inactive slot.
-  - Risk: modifying `boot` requires a verified restore path; keep the Phase 2 backup offline first.
-- **Branch C (unexpected):** neither pattern matches. Stop and reassess from the raw partition table and `/proc/cmdline`.
+- Product string reported by bootloader: `M1971` (normal Meizu 17 Pro bootloader quirk; community reports show the same for M091Q/M2091).
+- Platform string: `kona` (SM8250), variant `SM8 UFS`.
+- Bootloader lock state: `unlocked:yes` / `lock_state:unlocked`; `secure_state:secure`.
+- `fastboot getvar all` listed **101 partitions and no `_a` / `_b` suffixed partitions** → this is **A-only single-slot**, not Android A/B.
+- A dedicated `recovery` partition **does exist** → **Branch A is the real path**; Branch B (Recovery-as-Boot + kexec) is not needed for m2091.
 
-## Inputs still required from the device
+## Key partition sizes from fastboot (sanitized)
 
-1. Active slot suffix and inactive slot suffix.
-2. Full by-name table, including whether `recovery*` exists and whether `system_b` / `vendor_b` / `product_b` are real by-name entries or only dynamic `mapper` entries.
-3. Free space and current mount state of `cache` and candidate slots.
-4. Panel and touch controller identity (DT compatible / panel name / input name / driver).
-5. `misc` backup and boot-chain backups verified with SHA-256.
+| Partition | Size | Type | Role / note |
+|---|---:|---|---|
+| `boot` | 260.00 MiB | raw | Android boot image (single slot) |
+| `recovery` | 64.00 MiB | raw | Dedicated recovery; candidate for mainline kernel + initramfs |
+| `dtbo` | 24.00 MiB | raw | Vendor DTBO / panel & touch data source |
+| `vbmeta` | 64 KiB | raw | AVB metadata |
+| `vbmeta_system` | 64.00 MiB | raw | System AVB metadata |
+| `misc` | 1.00 MiB | raw | BCB / boot control |
+| `cache` | 512.00 MiB | ext4 | Non-userdata candidate; verify Android usage before repurposing |
+| `metadata` | 16.00 MiB | ext4 | Encryption/metadata — do not touch |
+| `custom` | 1.00 GiB | raw | Candidate extra space; verify role before use |
+| `vm-system` | 128.00 MiB | raw | Existing vendor VM partition; inspect before reuse |
+| `vm-linux` | 32.00 MiB | raw | Existing vendor VM partition; inspect before reuse |
+| `super` | 5.30 GiB | raw | Dynamic Android `system`/`vendor`/`product` container — do not touch |
+| `userdata` | 105.23 GiB | f2fs | **Strictly off-limits; never format or use for Linux rootfs** |
+| `bootbak` / `dtbobak` / `vbmetabak` | 260 / 24 / 0.06 MiB | raw | Vendor backup copies; not primary boot targets |
+| `persist` | 32.00 MiB | raw | Sensors/Wi-Fi/BT calibration — back up separately before risky experiments |
+
+> `system`, `vendor`, `product` live inside `super` as dynamic logical partitions; they are not standalone by-name partitions on this device.
+
+## Branch A plan (replaces the earlier A/B assumption)
+
+1. Back up `boot`, `recovery`, `dtbo`, `vbmeta`, `vbmeta_system`, `misc` (plus `persist` as an extra safety copy) and verify SHA-256.
+2. Build a m2091 mainline kernel + custom initramfs; package with `mkbootimg` into the `recovery` partition layout (64 MiB budget).
+3. Early initramfs logic: clear `misc` BCB (`boot-recovery` field) before handing off, then mount the chosen non-encrypted rootfs store (verify `cache` / `custom` / `vm-system` actually free and unmounted first).
+4. Normal boot: untouched `boot` + Android `super` + `userdata` → Flyme as before.
+5. `Vol+ + Power` or `reboot recovery`: Bootloader enters `recovery` → mainline Linux.
+6. `reboot` inside Linux: clear BCB and reboot back to Android.
+
+## Inputs still required from Android userspace
+
+The phone is currently in fastboot, so the Android-side probe could not run yet. After booting back into Flyme with wireless adb enabled, collect:
+
+1. `ro.boot.slot_suffix` (expected empty) and `/proc/cmdline`.
+2. `/dev/block/by-name` and `/dev/block/mapper` map + free space of `cache` / candidate rootfs partitions.
+3. Panel name / DSI properties, touch controller I2C/SPI address, IRQ/reset GPIO hints from DT and input devices.
+4. `persist` backup decision and root availability (`su`).
 
 ## Hard constraints
 
 - Never format, resize, mount read-write, or otherwise touch `userdata`.
-- Never flash a boot/recovery image without a verified Phase 2 backup on offline storage.
-- Keep BCB cleanup or routing logic idempotent and fail-safe back to Android.
+- Never flash `boot`/`recovery` without a verified backup copied offline.
+- Keep BCB cleanup / routing logic idempotent and fail-safe back to Android.
