@@ -78,9 +78,11 @@ verify_busybox() {
     v_bin=$1
     is_aarch64_elf "$v_bin" || die "BusyBox is not an AArch64 ELF: $v_bin"
     if command -v file >/dev/null 2>&1; then
-        if ! file "$v_bin" | grep -q 'statically linked'; then
-            warn "Could not confirm static linking via 'file': $(file "$v_bin")"
+        if ! file "$v_bin" | grep -Eq 'statically linked|static-pie'; then
+            die "BusyBox is not statically linked (initramfs has no libc): $(file "$v_bin")"
         fi
+    else
+        warn "Host has no 'file' command; cannot verify BusyBox is statically linked"
     fi
 }
 
@@ -88,7 +90,7 @@ set_busybox_cfg() {
     cfg_key=$1
     cfg_val=$2
     cfg_file=$3
-    grep -v "^${cfg_key}=" "$cfg_file" > "${cfg_file}.new" 2>/dev/null || true
+    grep -v -e "^${cfg_key}=" -e "^# ${cfg_key} is not set$" "$cfg_file" > "${cfg_file}.new" 2>/dev/null || true
     printf '%s=%s\n' "$cfg_key" "$cfg_val" >> "${cfg_file}.new"
     mv "${cfg_file}.new" "$cfg_file"
 }
@@ -165,6 +167,8 @@ build_busybox() {
         set_busybox_cfg CONFIG_REBOOT y .config
         set_busybox_cfg CONFIG_POWEROFF y .config
         yes '' | make ARCH=arm64 CROSS_COMPILE="$CROSS_COMPILE" oldconfig >/dev/null 2>&1 || true
+        grep -q '^CONFIG_STATIC=y$' .config || die "BusyBox oldconfig dropped CONFIG_STATIC=y"
+        grep -q '^# CONFIG_PIE is not set$' .config || die "BusyBox .config still enables PIE"
         make -j"$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)" \
             ARCH=arm64 CROSS_COMPILE="$CROSS_COMPILE" busybox >/dev/null
     )
