@@ -1,0 +1,35 @@
+--- a/drivers/pinctrl/qcom/pinctrl-msm.c
++++ b/drivers/pinctrl/qcom/pinctrl-msm.c
+@@ -605,10 +605,23 @@
+ 	struct msm_pinctrl *pctrl = gpiochip_get_data(chip);
+ 	const struct msm_pingroup *g;
+ 	u32 val;
++	int ret;
+ 
+ 	g = &pctrl->soc->groups[offset];
+ 
+-	val = msm_readl_ctl(pctrl, g);
++	/*
++	 * Some TLMM pins are owned by TrustZone on shipping devices; a direct
++	 * register read raises an asynchronous SError and panics the kernel
++	 * while gpiochip registration probes the direction of every GPIO.
++	 * Route the CTL read through the SCM interface so secure pins answer
++	 * safely. Fall back to a direct read only when SCM is unavailable.
++	 */
++	ret = qcom_scm_io_readl(pctrl->phys_base[g->tile] + g->ctl_reg, &val);
++	if (ret) {
++		if (ret != -EOPNOTSUPP)
++			return GPIO_LINE_DIRECTION_IN;
++		val = msm_readl_ctl(pctrl, g);
++	}
+ 
+ 	return val & BIT(g->oe_bit) ? GPIO_LINE_DIRECTION_OUT :
+ 				      GPIO_LINE_DIRECTION_IN;
+@@ -1617,6 +1630,7 @@
+ 			pctrl->regs[i] = devm_ioremap_resource(&pdev->dev, res);
+ 			if (IS_ERR(pctrl->regs[i]))
+ 				return PTR_ERR(pctrl->regs[i]);
++			pctrl->phys_base[i] = res->start;
+ 		}
+ 	} else {
+ 		pctrl->regs[0] = devm_platform_get_and_ioremap_resource(pdev, 0, &res);

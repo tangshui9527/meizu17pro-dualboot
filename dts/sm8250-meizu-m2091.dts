@@ -111,6 +111,7 @@
 
 		cont_splash_memory: cont_splash_region@9c000000 {
 			reg = <0x0 0x9c000000 0x0 0x02300000>;
+			no-map;
 		};
 
 		dfps_data_memory: dfps_data_region@9e300000 {

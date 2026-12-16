@@ -60,6 +60,10 @@ cp "$DTS_SRC" "arch/arm64/boot/dts/qcom/$DTS_NAME"
 if ! grep -q "arch_initcall(simplefb_driver_init)" drivers/video/fbdev/simplefb.c; then
     patch -p1 < "$REPO_DIR/patches/0001-fbdev-early-init.patch"
 fi
+# TrustZone-safe TLMM direction reads: secure pins SError-panic on direct reads.
+if ! grep -q "asynchronous SError and panics" drivers/pinctrl/qcom/pinctrl-msm.c; then
+    patch -p1 < "$REPO_DIR/patches/0002-msm-gpio-scm-direction.patch"
+fi
 if ! grep -q "$DTB_NAME" arch/arm64/boot/dts/qcom/Makefile; then
     # shellcheck disable=SC2016  # literal Makefile variable
     printf 'dtb-$(CONFIG_ARCH_QCOM) += %s\n' "$DTB_NAME" >> arch/arm64/boot/dts/qcom/Makefile
