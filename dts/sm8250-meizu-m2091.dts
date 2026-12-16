@@ -325,3 +325,157 @@
  * Remaining M2 work: map the rail names to mainline pm8150/pm8150l/pm8009
  * regulator labels and port the vendor panel init sequence to a mainline driver.
  */
+
+/*
+ * M3 — Wi-Fi/BT: QCA6390 package on PCIe0, mapped from the Flyme 10 vendor
+ * DT (wlan@b0000000, qcom,wlan-rc-num=0, wlan-en=TLMM20, bt-en=TLMM21):
+ *   aon  = pm8150_s6 0.95 V   dig/pm"u"/rfa0p95 = pm8009_s2 0.95 V
+ *   io   = pm8150_s4 1.8 V    rfa1 = pm8150_s5 1.9 V   rfa2 = pm8150a_s8 1.3 V
+ * The bootloader leaves these rails on, so they are modeled as fixed
+ * always-on regulators, mirroring the existing M1 rails above.
+ */
+&{/} {
+	m2091_vreg_s6a_0p95: regulator-s6a-0p95 {
+		compatible = "regulator-fixed";
+		regulator-name = "m2091_s6a_0p95";
+		regulator-min-microvolt = <950000>;
+		regulator-max-microvolt = <950000>;
+		regulator-always-on;
+		regulator-boot-on;
+	};
+
+	m2091_vreg_s2f_0p95: regulator-s2f-0p95 {
+		compatible = "regulator-fixed";
+		regulator-name = "m2091_s2f_0p95";
+		regulator-min-microvolt = <950000>;
+		regulator-max-microvolt = <950000>;
+		regulator-always-on;
+		regulator-boot-on;
+	};
+
+	m2091_vreg_s8c_1p3: regulator-s8c-1p3 {
+		compatible = "regulator-fixed";
+		regulator-name = "m2091_s8c_1p3";
+		regulator-min-microvolt = <1300000>;
+		regulator-max-microvolt = <1300000>;
+		regulator-always-on;
+		regulator-boot-on;
+	};
+
+	m2091_vreg_s5a_1p9: regulator-s5a-1p9 {
+		compatible = "regulator-fixed";
+		regulator-name = "m2091_s5a_1p9";
+		regulator-min-microvolt = <1900000>;
+		regulator-max-microvolt = <1900000>;
+		regulator-always-on;
+		regulator-boot-on;
+	};
+
+	qca6390_pmu: qca6390-pmu {
+		compatible = "qcom,qca6390-pmu";
+
+		vddaon-supply = <&m2091_vreg_s6a_0p95>;
+		vddpmu-supply = <&m2091_vreg_s2f_0p95>;
+		vddrfa0p95-supply = <&m2091_vreg_s2f_0p95>;
+		vddrfa1p3-supply = <&m2091_vreg_s8c_1p3>;
+		vddrfa1p9-supply = <&m2091_vreg_s5a_1p9>;
+		vddpcie1p3-supply = <&m2091_vreg_s8c_1p3>;
+		vddpcie1p9-supply = <&m2091_vreg_s5a_1p9>;
+		vddio-supply = <&m2091_vreg_s4a_1p8>;
+
+		wlan-enable-gpios = <&tlmm 20 GPIO_ACTIVE_HIGH>;
+		bt-enable-gpios = <&tlmm 21 GPIO_ACTIVE_HIGH>;
+
+		regulators {
+			vreg_pmu_rfa_cmn: ldo0 {
+				regulator-name = "vreg_pmu_rfa_cmn";
+			};
+
+			vreg_pmu_aon_0p59: ldo1 {
+				regulator-name = "vreg_pmu_aon_0p59";
+			};
+
+			vreg_pmu_wlcx_0p8: ldo2 {
+				regulator-name = "vreg_pmu_wlcx_0p8";
+			};
+
+			vreg_pmu_wlmx_0p85: ldo3 {
+				regulator-name = "vreg_pmu_wlmx_0p85";
+			};
+
+			vreg_pmu_btcmx_0p85: ldo4 {
+				regulator-name = "vreg_pmu_btcmx_0p85";
+			};
+
+			vreg_pmu_rfa_0p8: ldo5 {
+				regulator-name = "vreg_pmu_rfa_0p8";
+			};
+
+			vreg_pmu_rfa_1p2: ldo6 {
+				regulator-name = "vreg_pmu_rfa_1p2";
+			};
+
+			vreg_pmu_rfa_1p7: ldo7 {
+				regulator-name = "vreg_pmu_rfa_1p7";
+			};
+
+			vreg_pmu_pcie_0p9: ldo8 {
+				regulator-name = "vreg_pmu_pcie_0p9";
+			};
+
+			vreg_pmu_pcie_1p8: ldo9 {
+				regulator-name = "vreg_pmu_pcie_1p8";
+			};
+		};
+	};
+};
+
+&tlmm {
+	bt_en_state: bt-default-state {
+		pins = "gpio21";
+		function = "gpio";
+		drive-strength = <16>;
+		output-low;
+		bias-pull-up;
+	};
+
+	wlan_en_state: wlan-default-state {
+		pins = "gpio20";
+		function = "gpio";
+		drive-strength = <16>;
+		output-low;
+		bias-pull-up;
+	};
+};
+
+&qca6390_pmu {
+	pinctrl-names = "default";
+	pinctrl-0 = <&bt_en_state>, <&wlan_en_state>;
+};
+
+&pcie0 {
+	status = "okay";
+};
+
+&pcie0_phy {
+	vdda-phy-supply = <&m2091_vreg_l5a_0p88>;
+	vdda-pll-supply = <&m2091_vreg_l9a_1p2>;
+	status = "okay";
+};
+
+&pcieport0 {
+	wifi@0 {
+		compatible = "pci17cb,1101";
+		reg = <0x10000 0x0 0x0 0x0 0x0>;
+
+		vddrfacmn-supply = <&vreg_pmu_rfa_cmn>;
+		vddaon-supply = <&vreg_pmu_aon_0p59>;
+		vddwlcx-supply = <&vreg_pmu_wlcx_0p8>;
+		vddwlmx-supply = <&vreg_pmu_wlmx_0p85>;
+		vddrfa0p8-supply = <&vreg_pmu_rfa_0p8>;
+		vddrfa1p2-supply = <&vreg_pmu_rfa_1p2>;
+		vddrfa1p7-supply = <&vreg_pmu_rfa_1p7>;
+		vddpcie0p9-supply = <&vreg_pmu_pcie_0p9>;
+		vddpcie1p8-supply = <&vreg_pmu_pcie_1p8>;
+	};
+};

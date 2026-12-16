@@ -90,6 +90,16 @@ make -j"$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)" \
     ARCH=arm64 CROSS_COMPILE="$CROSS_COMPILE" Image.gz
 make -j"$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)" \
     ARCH=arm64 CROSS_COMPILE="$CROSS_COMPILE" dtbs
+# Build modules (ath11k/mhi/mac80211/cfg80211/... are =m) and stage an
+# installable modules tarball for the Debian side.
+make -j"$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)" \
+    ARCH=arm64 CROSS_COMPILE="$CROSS_COMPILE" modules
+MODULES_STAGING="$OUT_DIR/modules"
+rm -rf "$MODULES_STAGING"
+mkdir -p "$MODULES_STAGING"
+make ARCH=arm64 CROSS_COMPILE="$CROSS_COMPILE" \
+    INSTALL_MOD_PATH="$MODULES_STAGING" modules_install
+tar -C "$MODULES_STAGING" -cf "$OUT_DIR/modules.tar" lib/modules
 
 IMG_SRC="arch/arm64/boot/Image.gz"
 DTB_SRC="arch/arm64/boot/dts/qcom/$DTB_NAME"
