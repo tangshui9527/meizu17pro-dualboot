@@ -42,7 +42,7 @@ tar -xJf "$tarball" -C "$WORK_DIR"
 )
 
 out="$OUT_DIR/kexec-aarch64-static"
-cp "$WORK_DIR/kexec-tools-$KEXEC_VERSION/kexec/kexec" "$out"
+cp "$WORK_DIR/kexec-tools-$KEXEC_VERSION/build/sbin/kexec" "$out"
 chmod 0755 "$out"
 
 # Sanity checks: AArch64 ELF and no PT_INTERP (statically linked).
