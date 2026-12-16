@@ -471,65 +471,15 @@ fi
 setup_usb_gadget
 start_emergency_shells
 
-WANT_MAINLINE=0
-ROUTE_REASON=""
-
-if [ -f "$FLAG_FILE" ]; then
-    WANT_MAINLINE=1
-    ROUTE_REASON="one-shot flag $FLAG_FILE"
-else
-    if [ -x /bin/m2091-keycheck ]; then
-        if /bin/m2091-keycheck 1500; then
-            WANT_MAINLINE=1
-            ROUTE_REASON="KEY_VOLUMEUP held during 1.5s window"
-        else
-            log "KEY_VOLUMEUP not held within 1.5s"
-        fi
-    else
-        log "WARN: /bin/m2091-keycheck missing; Vol+ detection disabled"
-    fi
+# Single-purpose mainline boot image: default and only route is Debian.
+# Dual-boot is done by dd-swapping the boot partition from inside a RUNNING
+# system (see to-flyme / to-linux.sh). The initramfs itself never writes
+# partitions, so a bad script can never create a boot loop here.
+log "route: mainline Debian (single-purpose boot image)"
+if switch_root_debian; then
+    :
 fi
-
-if [ "$WANT_MAINLINE" -eq 1 ]; then
-    log "route: mainline Debian ($ROUTE_REASON)"
-    if [ -f "$FLAG_FILE" ]; then
-        # custom was mounted read-only; remount rw only to consume the one-shot flag.
-        if touch /mnt/custom/.router-rw-test 2>/dev/null; then
-            rm -f /mnt/custom/.router-rw-test
-        else
-            umount /mnt/custom 2>/dev/null || true
-            mount -t ext4 -o rw,noatime "$CUSTOM_DEV" /mnt/custom 2>/dev/null || \
-                log "WARN: failed to remount custom rw for flag removal"
-        fi
-        if rm -f "$FLAG_FILE"; then
-            sync
-            log "removed one-shot flag $FLAG_FILE"
-        else
-            log "WARN: could not remove flag file $FLAG_FILE"
-        fi
-    fi
-    if switch_root_debian; then
-        :
-    fi
-    log "ERROR: Debian route failed; falling back to Flyme kexec route"
-fi
-
-KEXEC_WANT=0
-if grep -q "kexec_flyme=1" /proc/cmdline 2>/dev/null; then
-    KEXEC_WANT=1
-    log "kexec_flyme=1 requested via cmdline"
-fi
-
-if [ "$KEXEC_WANT" -eq 1 ]; then
-    log "route: stock Flyme via kexec (cmdline opt-in); 20s window for emergency shell"
-    sleep 20
-    if boot_flyme; then
-        :
-    fi
-    log "ERROR: Flyme kexec route failed"
-else
-    log "route: emergency shell (kexec disabled; kexec_flyme=1 to enable)"
-fi
+log "ERROR: Debian route failed; dropping to emergency shell"
 emergency_shell
 EOF
     chmod 0755 "$STAGE_DIR/init"
