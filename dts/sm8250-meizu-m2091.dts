@@ -27,9 +27,24 @@
 #include "pm8009.dtsi"
 
 / {
-	model = "Meizu 17 Pro (m2091)";
-	compatible = "meizu,m2091", "qcom,sm8250";
+	model = "Meizu M2091 (kona MTP) meizu,board-id = <0x1 0xf>";
+	compatible = "meizu,m2091", "qcom,kona-mtp", "qcom,kona", "qcom,mtp", "qcom,sm8250";
 	chassis-type = "handset";
+
+	/*
+	 * Board identification properties normally injected by the stock DTBO.
+	 * Meizu ABL uses these to match the device board and merge the selected
+	 * dtbo entry; without them the boot attempt is aborted back to fastboot.
+	 */
+	qcom,msm-id = <0x164 0x20001>;
+	qcom,board-id = <0x10008 0x00>;
+	meizu,board-id = <0x01 0x0f>;
+	meizu,chip-version = "kona v2.1 SoC";
+
+	/* Stable phandle target for the Meizu DTBO overlay stub (compiled with -@). */
+	m2091_overlay_dummy: m2091-overlay-dummy {
+		status = "disabled";
+	};
 
 	aliases {
 		/* Debug UART at 0xa90000 matches earlycon=msm_geni_serial,0xa90000. */
@@ -38,6 +53,24 @@
 
 	chosen {
 		stdout-path = "serial0:115200n8";
+		#address-cells = <2>;
+		#size-cells = <2>;
+		ranges;
+
+		/*
+		 * The stock ABL leaves the MDP/DSI pipeline scanning out of the
+		 * continuous-splash buffer at 0x9c000000.  Describe it as a simple
+		 * framebuffer so fbcon can paint readable kernel/panic text onto it
+		 * before any real DRM driver exists.  1080x2340, 32bpp, stride 4320.
+		 */
+		framebuffer0: framebuffer@9c000000 {
+			compatible = "simple-framebuffer";
+			reg = <0x0 0x9c000000 0x0 0x02300000>;
+			width = <1080>;
+			height = <2340>;
+			stride = <4320>;
+			format = "a8r8g8b8";
+		};
 	};
 
 	/*
@@ -78,7 +111,6 @@
 
 		cont_splash_memory: cont_splash_region@9c000000 {
 			reg = <0x0 0x9c000000 0x0 0x02300000>;
-			no-map;
 		};
 
 		dfps_data_memory: dfps_data_region@9e300000 {
@@ -88,15 +120,16 @@
 
 		/*
 		 * Real stock ramoops_region: 2 MiB at 0x9f800000, no-map.
-		 * Vendor sets record-size and console-size to 512 KiB; pmsg is
-		 * added at 512 KiB inside the same region for Linux console logs.
+		 * Match the stock zone layout (512 KiB dmesg slots + 512 KiB
+		 * console, no pmsg) so the stock Flyme pstore frontend can read
+		 * both console-ramoops-0 and dmesg-ramoops-0.  Boot with
+		 * pstore.compress=none to keep both records as plain text.
 		 */
 		ramoops@9f800000 {
 			compatible = "ramoops";
 			reg = <0x0 0x9f800000 0x0 0x00200000>;
 			record-size = <0x00080000>;
 			console-size = <0x00080000>;
-			pmsg-size = <0x00080000>;
 			ftrace-size = <0x0>;
 			no-map;
 		};
@@ -235,6 +268,14 @@
 
 &usb_1_dwc3 {
 	dr_mode = "peripheral";
+
+	/*
+	 * Use the built-in USB2 HS PHY only; the QMP USB3/DP combo PHY driver
+	 * (PHY_QCOM_QMP_COMBO) is a module in the defconfig build and not present
+	 * in the initramfs, so listing it here would block DWC3 probe forever.
+	 */
+	phys = <&usb_1_hsphy>;
+	phy-names = "usb2-phy";
 };
 
 &usb_1_hsphy {
@@ -246,10 +287,7 @@
 };
 
 &usb_1_qmpphy {
-	status = "okay";
-
-	vdda-phy-supply = <&m2091_vreg_l18a_0p9>;
-	vdda-pll-supply = <&m2091_vreg_l9a_1p2>;
+	status = "disabled";
 };
 
 /*

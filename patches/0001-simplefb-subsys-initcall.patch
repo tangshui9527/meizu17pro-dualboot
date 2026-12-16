@@ -1,0 +1,28 @@
+From: tangshui9527 <tangshui9527@users.noreply.github.com>
+Subject: [PATCH] video: fbdev: simplefb: register driver at subsys_initcall
+
+The DT platform devices are populated at arch_initcall_sync, before
+device_initcall drivers are registered. Register simplefb at
+subsys_initcall so its probe runs when the chosen simple-framebuffer
+node is populated, before pinctrl and other device_initcall drivers.
+This lets fbcon display early boot/panic text on the bootloader's
+continuous-splash framebuffer for bring-up diagnostics.
+
+diff --git a/drivers/video/fbdev/simplefb.c b/drivers/video/fbdev/simplefb.c
+--- a/drivers/video/fbdev/simplefb.c
++++ b/drivers/video/fbdev/simplefb.c
+@@ -686,7 +686,12 @@ static struct platform_driver simplefb_driver = {
+ 	.probe = simplefb_probe,
+ 	.remove = simplefb_remove,
+ };
+ 
+-module_platform_driver(simplefb_driver);
++static int __init simplefb_driver_init(void)
++{
++	return platform_driver_register(&simplefb_driver);
++}
++
++subsys_initcall(simplefb_driver_init);
+ 
+ MODULE_AUTHOR("Stephen Warren <swarren@wwwdotorg.org>");
+ MODULE_DESCRIPTION("Simple framebuffer driver");
