@@ -444,6 +444,11 @@ switch_root_debian() {
     else
         log "WARN: Debian root $LOOP_DEV mounted READ-ONLY"
     fi
+    if grep -q ' /newroot ext4 rw' /proc/mounts; then
+        log "Debian root $LOOP_DEV mounted read-write"
+    else
+        log "WARN: Debian root $LOOP_DEV mounted READ-ONLY"
+    fi
     mkdir -p /newroot/dev /newroot/proc /newroot/sys /newroot/run /newroot/tmp /newroot/mnt/custom /newroot/mnt/debian-root || log "WARN: mkdir on /newroot failed"
     # Shared unencrypted Flyme userdata (DFE): mount it rw for Debian as /mnt/debian-root.
     ud=$(find_part_dev userdata 2>/dev/null) || ud=""
