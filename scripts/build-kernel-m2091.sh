@@ -53,11 +53,12 @@ printf 'Kernel tree HEAD: %s\n' "$KERNEL_COMMIT"
 # Install the m2091 DTS and register it for dtbs builds.
 cp "$DTS_SRC" "arch/arm64/boot/dts/qcom/$DTS_NAME"
 
-# Bring-up diagnostic: register simplefb early enough (subsys_initcall) that
-# fbcon can paint boot/panic text before device_initcall drivers such as
-# pinctrl-smgpio probe.
-if ! grep -q "subsys_initcall(simplefb_driver_init)" drivers/video/fbdev/simplefb.c; then
-    patch -p1 < "$REPO_DIR/patches/0001-simplefb-subsys-initcall.patch"
+# Bring-up diagnostic: initialize fbmem/fbcon and register simplefb before
+# arch_initcall_sync DT population, so fbcon can paint boot/panic text onto
+# the bootloader continuous-splash framebuffer before pinctrl or other
+# drivers probe.
+if ! grep -q "arch_initcall(simplefb_driver_init)" drivers/video/fbdev/simplefb.c; then
+    patch -p1 < "$REPO_DIR/patches/0001-fbdev-early-init.patch"
 fi
 if ! grep -q "$DTB_NAME" arch/arm64/boot/dts/qcom/Makefile; then
     # shellcheck disable=SC2016  # literal Makefile variable

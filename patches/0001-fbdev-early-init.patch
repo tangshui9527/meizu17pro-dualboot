@@ -1,0 +1,40 @@
+From: tangshui9527 <tangshui9527@users.noreply.github.com>
+Subject: [PATCH] video: fbdev: initialize fbmem and simplefb before DT population
+
+Simple-framebuffer nodes are populated first in
+of_platform_default_populate_init() at arch_initcall_sync.  Move both
+fbmem_init (which initializes fb_class, fbcon and /dev/fb) and the
+simplefb platform driver registration up to arch_initcall so the
+framebuffer console is alive before device_initcall drivers such as
+pinctrl-smgpio probe and possibly fault.  This lets early boot/panic
+text be written to the bootloader's continuous-splash framebuffer.
+
+diff --git a/drivers/video/fbdev/core/fbmem.c b/drivers/video/fbdev/core/fbmem.c
+--- a/drivers/video/fbdev/core/fbmem.c
++++ b/drivers/video/fbdev/core/fbmem.c
+@@ -738,6 +738,6 @@ void __exit fbmem_exit(void)
+ MODULE_DESCRIPTION("Framebuffer base");
+ #else
+-subsys_initcall(fbmem_init);
++arch_initcall(fbmem_init);
+ #endif
+ 
+ int fb_new_modelist(struct fb_info *info)
+diff --git a/drivers/video/fbdev/simplefb.c b/drivers/video/fbdev/simplefb.c
+--- a/drivers/video/fbdev/simplefb.c
++++ b/drivers/video/fbdev/simplefb.c
+@@ -686,8 +686,13 @@ static struct platform_driver simplefb_driver = {
+ 	.probe = simplefb_probe,
+ 	.remove = simplefb_remove,
+ };
+ 
+-module_platform_driver(simplefb_driver);
++static int __init simplefb_driver_init(void)
++{
++	return platform_driver_register(&simplefb_driver);
++}
++
++arch_initcall(simplefb_driver_init);
+ 
+ MODULE_AUTHOR("Stephen Warren <swarren@wwwdotorg.org>");
+ MODULE_DESCRIPTION("Simple framebuffer driver");
