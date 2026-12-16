@@ -409,6 +409,10 @@ switch_root_debian() {
     ROOTFS_IMG=/mnt/custom/linux-rootfs.img
     [ -f "$ROOTFS_IMG" ] || { log "ERROR: missing $ROOTFS_IMG"; return 1; }
     setup_usb_gadget
+    # The custom partition is initially probed read-only. Remount it rw first,
+    # otherwise a loop device over linux-rootfs.img is read-only and Debian /
+    # comes up ro (which also breaks creating /mnt/debian-root).
+    mount -o remount,rw /mnt/custom 2>/dev/null || log "WARN: remount /mnt/custom rw failed"
     modprobe loop 2>/dev/null || true
     LOOP_DEV=""
     for i in 0 1 2 3 4 5 6 7; do
@@ -435,16 +439,26 @@ switch_root_debian() {
         losetup -d "$LOOP_DEV" 2>/dev/null || true
         return 1
     fi
-    mkdir -p /newroot/dev /newroot/proc /newroot/sys /newroot/run /newroot/tmp /newroot/mnt/custom /newroot/mnt/debian-root
+    if grep -q ' /newroot ext4 rw' /proc/mounts; then
+        log "Debian root $LOOP_DEV mounted read-write"
+    else
+        log "WARN: Debian root $LOOP_DEV mounted READ-ONLY"
+    fi
+    mkdir -p /newroot/dev /newroot/proc /newroot/sys /newroot/run /newroot/tmp /newroot/mnt/custom /newroot/mnt/debian-root || log "WARN: mkdir on /newroot failed"
     # Shared unencrypted Flyme userdata (DFE): mount it rw for Debian as /mnt/debian-root.
     ud=$(find_part_dev userdata 2>/dev/null) || ud=""
     if [ -n "$ud" ] && [ -b "$ud" ]; then
-        if mount -t f2fs -o rw,noatime,discard "$ud" /newroot/mnt/debian-root 2>/dev/null; then
+        out=$(mount -t f2fs -o rw,noatime,discard "$ud" /newroot/mnt/debian-root 2>&1)
+        if [ $? -eq 0 ]; then
             log "mounted unencrypted userdata $ud at /mnt/debian-root (f2fs rw)"
-        elif mount -t ext4 -o rw,noatime "$ud" /newroot/mnt/debian-root 2>/dev/null; then
-            log "mounted unencrypted userdata $ud at /mnt/debian-root (ext4 rw)"
         else
-            log "WARN: failed to mount userdata $ud at /mnt/debian-root"
+            log "WARN: f2fs mount failed: $out"
+            out2=$(mount -t ext4 -o rw,noatime "$ud" /newroot/mnt/debian-root 2>&1)
+            if [ $? -eq 0 ]; then
+                log "mounted unencrypted userdata $ud at /mnt/debian-root (ext4 rw)"
+            else
+                log "WARN: failed to mount userdata $ud at /mnt/debian-root: $out2"
+            fi
         fi
     else
         log "WARN: userdata partition not found"
