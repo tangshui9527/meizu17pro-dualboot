@@ -265,6 +265,14 @@
  */
 &usb_1 {
 	status = "okay";
+
+	/*
+	 * The QMP combo PHY is disabled; without this flag the dwc3 pipe
+	 * clock mux has no parent and every DEPCMD times out
+	 * ("failed to enable ep0out"). UTMI clock from the HS PHY is used
+	 * as the pipe clock instead.
+	 */
+	qcom,select-utmi-as-pipe-clk;
 };
 
 &usb_1_dwc3 {
