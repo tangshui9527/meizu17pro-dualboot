@@ -435,7 +435,20 @@ switch_root_debian() {
         losetup -d "$LOOP_DEV" 2>/dev/null || true
         return 1
     fi
-    mkdir -p /newroot/dev /newroot/proc /newroot/sys /newroot/run /newroot/tmp /newroot/mnt/custom
+    mkdir -p /newroot/dev /newroot/proc /newroot/sys /newroot/run /newroot/tmp /newroot/mnt/custom /newroot/mnt/debian-root
+    # Shared unencrypted Flyme userdata (DFE): mount it rw for Debian as /mnt/debian-root.
+    ud=$(find_part_dev userdata 2>/dev/null) || ud=""
+    if [ -n "$ud" ] && [ -b "$ud" ]; then
+        if mount -t f2fs -o rw,noatime,discard "$ud" /newroot/mnt/debian-root 2>/dev/null; then
+            log "mounted unencrypted userdata $ud at /mnt/debian-root (f2fs rw)"
+        elif mount -t ext4 -o rw,noatime "$ud" /newroot/mnt/debian-root 2>/dev/null; then
+            log "mounted unencrypted userdata $ud at /mnt/debian-root (ext4 rw)"
+        else
+            log "WARN: failed to mount userdata $ud at /mnt/debian-root"
+        fi
+    else
+        log "WARN: userdata partition not found"
+    fi
     mount --move /dev /newroot/dev 2>/dev/null || log "WARN: move /dev failed"
     mount --move /proc /newroot/proc 2>/dev/null || log "WARN: move /proc failed"
     mount --move /sys /newroot/sys 2>/dev/null || log "WARN: move /sys failed"
