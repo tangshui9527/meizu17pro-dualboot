@@ -561,7 +561,13 @@ printf 'ECM/RNDIS + ACM\n' > "\$G/configs/c.1/strings/0x409/configuration"
 printf '250\n' > "\$G/configs/c.1/MaxPower"
 
 NET_FUNC=""
-if [ "\$NET_MODE" = "ecm" ] || [ "\$NET_MODE" = "auto" ]; then
+# macOS has no usable CDC-ECM driver (interface shows "cable unplugged");
+# NCM is natively supported by macOS 10.11+, Linux and Windows 10+. Try
+# NCM first, fall back to ECM, then RNDIS.
+if [ "\$NET_MODE" = "auto" ] || [ "\$NET_MODE" = "ncm" ]; then
+    mkdir -p "\$G/functions/ncm.usb0" 2>/dev/null && NET_FUNC=ncm.usb0
+fi
+if [ -z "\$NET_FUNC" ] && { [ "\$NET_MODE" = "ecm" ] || [ "\$NET_MODE" = "auto" ]; }; then
     mkdir -p "\$G/functions/ecm.usb0" 2>/dev/null && NET_FUNC=ecm.usb0
 fi
 if [ -z "\$NET_FUNC" ]; then
