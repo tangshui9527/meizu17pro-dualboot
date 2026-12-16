@@ -342,6 +342,13 @@ setup_usb_gadget() {
 }
 
 start_emergency_shells() {
+    # idempotent: called both from main flow and emergency_shell(); two
+    # concurrent `sh </dev/ttyGS0` readers would split/interleave our
+    # serial input bytes
+    if [ -e /tmp/.emergency-shells-up ]; then
+        return 0
+    fi
+    touch /tmp/.emergency-shells-up
     if command -v telnetd >/dev/null 2>&1; then
         telnetd -l /bin/sh -p 23 2>/dev/null || telnetd 2>/dev/null || true
         log "emergency telnetd listening on 172.16.42.1:23"
