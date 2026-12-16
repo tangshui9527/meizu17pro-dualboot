@@ -53,6 +53,39 @@
 	};
 
 	reserved-memory {
+		#address-cells = <2>;
+		#size-cells = <2>;
+		ranges;
+
+		/*
+		 * sm8250.dtsi already reserves most SM8250 firmware carveouts, but
+		 * the stock m2091 vendor DTB has a slightly different layout for
+		 * the CDSP/SLPI/ADSP/secure-heap block (extends to 0x92d00000)
+		 * plus XBL UEFI log and the bootloader splash/DFPS framebuffer.
+		 * Add only the stock ranges not already covered by sm8250.dtsi;
+		 * keep every offset/size identical to the vendor DTB read from the
+		 * device so XPU-protected firmware memory is never handed to Linux.
+		 */
+		xbl_uefi_log_mem: reserved-memory@80880000 {
+			reg = <0x0 0x80880000 0x0 0x00014000>;
+			no-map;
+		};
+
+		cdsp_heap_stock_tail: reserved-memory@90500000 {
+			reg = <0x0 0x90500000 0x0 0x02800000>;
+			no-map;
+		};
+
+		cont_splash_memory: cont_splash_region@9c000000 {
+			reg = <0x0 0x9c000000 0x0 0x02300000>;
+			no-map;
+		};
+
+		dfps_data_memory: dfps_data_region@9e300000 {
+			reg = <0x0 0x9e300000 0x0 0x00100000>;
+			no-map;
+		};
+
 		/*
 		 * Real stock ramoops_region: 2 MiB at 0x9f800000, no-map.
 		 * Vendor sets record-size and console-size to 512 KiB; pmsg is
