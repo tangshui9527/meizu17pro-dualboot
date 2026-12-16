@@ -3,11 +3,31 @@
 > 更新：2026-12-16 深夜
 > 位置：广东罗定（设备在本地局域网，Mac mini 负责所有手机操作）
 > 唯一目标：m2091（SM8250 kona）主线 Linux 7.3.8 + Flyme 双系统，不触碰 `userdata`、不格式化 `custom`。
-> **路线已定并实测通过**：kexec 放弃；UEFI 方案一暂缓；BCB/recovery 槽放 Flyme 已否定；最终采用 **「boot/dtbo 分区按需 dd 切换」**，镜像存放在 **cache 分区**（512M，Flyme 挂 `/cache`、Debian 挂 `/tmp/cache`）。
+> **路线更新（2026-12-16 20:40 实测通过）**：kexec 放弃；UEFI 方案一暂缓；dd 切换可作 B 计划；**最终采用「倒置布局」见第 0 节**——boot=Flyme、recovery=Debian、misc BCB `boot-recovery` 常驻（默认 Debian）。
 
 ---
 
-## 1. 当前状态（已验证）
+## 0. 最新方案：倒置布局（2026-12-16 20:40 实测通过）
+
+Flyme 不能住 recovery 槽（会进自带 recovery「准备中」死循环），但 **Debian 自己的 initramfs 不理会 `androidboot.mode=recovery`**。于是对调：
+
+| 分区 | 当前实机内容 |
+|---|---|
+| boot（sde11） | Flyme `/tmp/flyme-repack.img`（sha256 `f3f3b7b6…`，Magisk root；正常模式启动，桌面正常） |
+| dtbo（sde17） | 原厂 dtbo（24MiB，sha256 `3d125a03…`） |
+| recovery（sda13） | **Debian recovery 镜像** `out/debian-recovery-avb.img`（64MiB，sha256 `e4ee8a20…`）：mainline 7.3.8 kernel+ramdisk+dtb（取自 mainline-boot11）+ 嵌入 `recovery_dtbo` = `sym-dtbo-proper` 的 dtbo 表（1,932,142B）+ 无签名 AVB hash footer |
+| misc（sda3） | 前 32B = `boot-recovery`（常驻 latch）→ ABL 默认引导 recovery 槽 = Debian |
+
+- **默认 Debian**：ABL 见 BCB `boot-recovery` 引导 recovery 槽并追加 `androidboot.mode=recovery`（实测 cmdline 有）；Debian initramfs 无视它，正常起 7.3.8 + NCM SSH。ABL **不清** BCB（连续两次 reboot 都回 Debian 实测）。
+- **Debian → Flyme**：清空 misc 前 32B → reboot → BCB 空 → ABL 引导 boot 槽 = Flyme **正常模式**（实测进 Flyme 桌面、adb 可连、Magisk root 可用）。脚本 `scripts/to-flyme.sh`（cache 副本 `/tmp/cache/to-flyme.sh`，Debian 下先挂 cache 到 `/tmp/cache`）。
+- **Flyme → Debian**：Flyme 内 Magisk root 写 BCB `boot-recovery` → reboot → ABL 引导 recovery 槽 = Debian（实测）。脚本 `scripts/to-linux.sh`（cache 副本 `/cache/to-linux.sh`：`su -c "sh /cache/to-linux.sh"`）。
+- **cache 分区**（sda14，488M）：新增备份 `debian-recovery.img`（当前 recovery 槽镜像，64MiB），余 209M；旧 dd 方案 4 张镜像仍在。
+- **救援**：recovery 槽不再是 TWRP；需要 TWRP 时音量下+电源进 Fastboot，从 Mac `fastboot flash recovery downloads/twrp-meizu17pro/extracted/recovery.img`（或 Flyme root 从 cache 写回）。原厂 boot/dtbo/TWRP 备份都在 `backups/`、`downloads/`、cache。
+- **待补强**：当前 initramfs 不会在每次 Debian 启动时重写 BCB；若 BCB 为空时靠物理键进 Debian（待复测），本次能起但下次默认回 Flyme。可在 initramfs 开机时幂等写入 BCB `boot-recovery` 后重打 recovery 镜像。
+
+---
+
+## 1. 旧方案状态记录（dd 切换，已被第 0 节倒置方案取代）
 
 | 项 | 状态 |
 |---|---|
@@ -43,7 +63,7 @@
 6. **BCB “boot-recovery” 引导 recovery 槽（2026-12-16 晚实测，已否定）**：
    - ABL 确实读 misc 前 32 字节 `boot-recovery` 去引导 recovery 槽；但**会做 AVB 校验**：无 AVB footer 的镜像直接 `fastboot-reason: avb` 弹 Fastboot。
    - 补上 TWRP 同款**无签名 AVB hash footer**（脚本 `scripts/add-avb-hash-footer.py`）后 ABL 放行，**但 Flyme 进不了桌面**——屏幕停在 “准备中，请稍候，请勿操作按键，否则可能会导致无法开机”（即 Flyme 自带 stock recovery）并无限重启 → Flyme 私有 init 认出了 `ro.boot.mode=recovery`。
-   - 结论：recovery 槽不能放 Flyme；该槽保留 TWRP 当救援通道（改放主线救援 initramfs 是后续可选优化）。
+   - 结论：recovery 槽不能放 Flyme；**但可以放 Debian（见第 0 节倒置方案，已实测）**。
 7. **Flyme 的 recovery 自恢复脚本**（vendor 侧 `install-recovery.sh`）：boot 已换成 mainline-boot11，脚本期望源 sha1 `1ffe6af0…` 对不上 → 空转退出，不会覆盖 TWRP；**唯一风险 = Flyme 整包 OTA**（会重刷 boot+recovery，绝对别点）。
 8. **大文件进手机走 adb/scp（Debian 侧 SSH 通），telnet 传二进制会被 IAC 吞**。
 

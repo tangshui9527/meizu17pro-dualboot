@@ -1,38 +1,25 @@
 #!/bin/sh
-# Debian -> Flyme switch. Run as root from the mainline Debian system:
-#   sh /tmp/custom/flyme/to-flyme.sh
-# Writes stock Flyme boot+dtbo images from the cache partition, verifies
-# readback, then reboots. NEVER run from initramfs.
+# Debian (recovery slot) -> Flyme (boot slot).
+# Layout: boot = Flyme (normal), dtbo = stock, recovery = Debian (mainline + Debian initramfs).
+# ABL boots the recovery slot when misc BCB says "boot-recovery" (Debian default),
+# and boots the boot partition when the BCB command is empty (Flyme).
+# Run as root in Debian; NEVER run from initramfs.
 set -e
 
-BOOT=/dev/disk/by-partlabel/boot
-DTBO=/dev/disk/by-partlabel/dtbo
+MISC=/dev/disk/by-partlabel/misc
+[ -b "$MISC" ] || { echo "missing $MISC"; exit 1; }
 
-CACHEBASE=""
-for C in /tmp/cache /cache /mnt/cache; do
-    if [ -f "$C/stock-boot.img" ] && [ -f "$C/stock-dtbo.img" ]; then
-        CACHEBASE="$C"; break
-    fi
-done
-[ -n "$CACHEBASE" ] || { echo "cannot locate stock images (mount cache first: mount /dev/disk/by-partlabel/cache /tmp/cache)"; exit 1; }
-IMG_BOOT="$CACHEBASE/stock-boot.img"
-IMG_DTBO="$CACHEBASE/stock-dtbo.img"
-
-echo "using images from $CACHEBASE"
-echo "writing stock Flyme boot..."
-dd if="$IMG_BOOT" of="$BOOT" bs=4M conv=fsync || exit 1
-echo "writing stock Flyme dtbo..."
-dd if="$IMG_DTBO" of="$DTBO" bs=4M conv=fsync || exit 1
+echo "clearing BCB in $MISC (next boot -> boot partition = Flyme)..."
+dd if=/dev/zero of="$MISC" bs=32 count=1 conv=fsync
 sync
 
-echo "verifying readback..."
-sz=$(stat -Lc%s "$IMG_BOOT")
-sum_src=$(sha256sum "$IMG_BOOT" | cut -d' ' -f1)
-sum_dst=$(dd if="$BOOT" bs=1M count=$((sz / 1048576 + 1)) 2>/dev/null | head -c "$sz" | sha256sum | cut -d' ' -f1)
-if [ "$sum_src" != "$sum_dst" ]; then
-    echo "FATAL: boot readback mismatch, NOT rebooting"
-    exit 1
-fi
-echo "boot image verified OK; rebooting into Flyme"
+hex=$(dd if="$MISC" bs=32 count=1 2>/dev/null | od -An -tx1 | tr -d ' \n')
+case "$hex" in
+    *[1-9a-f]*)
+        echo "FATAL: BCB clear verify failed ($hex), NOT rebooting"
+        exit 1
+        ;;
+esac
+echo "BCB cleared OK; rebooting into Flyme"
 sync
 reboot

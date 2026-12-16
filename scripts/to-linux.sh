@@ -1,38 +1,23 @@
-#!/bin/sh
-# Flyme -> mainline Linux switch. Run as root from Flyme:
-#   su -c "sh /cache/to-linux.sh"
-# Writes mainline boot+dtbo images from the cache partition, verifies
-# readback, then reboots. NEVER run from initramfs.
+#!/system/bin/sh
+# Flyme (boot slot) -> Debian (recovery slot).
+# Writes the Android BCB command "boot-recovery" into misc so ABL boots the
+# recovery partition (Debian) on next reset. Flyme is rooted via Magisk:
+#   su -c "sh /data/local/tmp/to-linux.sh"
+# Run as root in Flyme; NEVER run from initramfs.
 set -e
 
-BOOT=/dev/block/by-name/boot
-DTBO=/dev/block/by-name/dtbo
+MISC=/dev/block/bootdevice/by-name/misc
+[ -e "$MISC" ] || { echo "missing $MISC"; exit 1; }
 
-CACHEBASE=""
-for C in /cache /tmp/cache /mnt/cache; do
-    if [ -f "$C/mainline-boot.img" ] && [ -f "$C/mainline-dtbo.img" ]; then
-        CACHEBASE="$C"; break
-    fi
-done
-[ -n "$CACHEBASE" ] || { echo "cannot locate mainline images"; exit 1; }
-IMG_BOOT="$CACHEBASE/mainline-boot.img"
-IMG_DTBO="$CACHEBASE/mainline-dtbo.img"
-
-echo "using images from $CACHEBASE"
-echo "writing mainline boot..."
-dd if="$IMG_BOOT" of="$BOOT" bs=4194304 conv=fsync || exit 1
-echo "writing mainline dtbo..."
-dd if="$IMG_DTBO" of="$DTBO" bs=4194304 conv=fsync || exit 1
+echo "writing BCB boot-recovery to $MISC (next boot -> recovery partition = Debian)..."
+printf 'boot-recovery' | dd of="$MISC" bs=1 conv=fsync
 sync
 
-echo "verifying readback..."
-sz=$(stat -Lc%s "$IMG_BOOT")
-sum_src=$(sha256sum "$IMG_BOOT" | cut -d' ' -f1)
-sum_dst=$(dd if="$BOOT" bs=4194304 count=$((sz / 4194304 + 1)) 2>/dev/null | head -c "$sz" | sha256sum | cut -d' ' -f1)
-if [ "$sum_src" != "$sum_dst" ]; then
-    echo "FATAL: boot readback mismatch, NOT rebooting"
+hex=$(dd if="$MISC" bs=13 count=1 2>/dev/null | od -An -tx1 | tr -d ' \n')
+if [ "$hex" != "626f6f742d7265636f76657279" ]; then
+    echo "FATAL: BCB verify failed ($hex), NOT rebooting"
     exit 1
 fi
-echo "boot image verified OK; rebooting into mainline Linux"
+echo "BCB written OK; rebooting into Debian (recovery slot)"
 sync
 reboot
