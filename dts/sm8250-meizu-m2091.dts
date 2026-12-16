@@ -145,7 +145,7 @@
 	m2091_vreg_l17a_3p0: regulator-l17a-3p0 {
 		compatible = "regulator-fixed";
 		regulator-name = "m2091_l17a_3p0";
-		regulator-min-microvolt = <2960000>;
+		regulator-min-microvolt = <3000000>;
 		regulator-max-microvolt = <3000000>;
 		regulator-always-on;
 		regulator-boot-on;
@@ -172,7 +172,7 @@
 	m2091_vreg_l5a_0p88: regulator-l5a-0p88 {
 		compatible = "regulator-fixed";
 		regulator-name = "m2091_l5a_0p88";
-		regulator-min-microvolt = <872000>;
+		regulator-min-microvolt = <880000>;
 		regulator-max-microvolt = <880000>;
 		regulator-always-on;
 		regulator-boot-on;
@@ -199,7 +199,7 @@
 	m2091_vreg_l2a_3p1: regulator-l2a-3p1 {
 		compatible = "regulator-fixed";
 		regulator-name = "m2091_l2a_3p1";
-		regulator-min-microvolt = <3072000>;
+		regulator-min-microvolt = <3100000>;
 		regulator-max-microvolt = <3100000>;
 		regulator-always-on;
 		regulator-boot-on;
@@ -209,7 +209,7 @@
 		compatible = "regulator-fixed";
 		regulator-name = "m2091_l18a_0p9";
 		regulator-min-microvolt = <900000>;
-		regulator-max-microvolt = <1000000>;
+		regulator-max-microvolt = <900000>;
 		regulator-always-on;
 		regulator-boot-on;
 	};
