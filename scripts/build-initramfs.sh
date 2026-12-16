@@ -1,19 +1,20 @@
 #!/bin/sh
-# Build the m2091 initramfs (BusyBox static, AArch64) for Branch A recovery boot.
+# Build the m2091 initramfs (BusyBox static, AArch64) for the reverse-jumper router.
 #
 # What the generated /init does, in order:
-#   1. Mount devtmpfs/proc/sysfs and clear ONLY the 32-byte BCB command field in misc
-#      when it contains "boot-recovery" (prevents a recovery boot loop).
-#   2. Bring up a ConfigFS USB gadget: ECM or RNDIS network + ACM serial, device IP
-#      172.16.42.1/24, plus an emergency telnetd/console shell.
-#   3. Wait for the custom partition, mount it rw at /mnt/custom, attach
-#      /mnt/custom/linux-rootfs.img to /dev/loop*, mount ext4 at /newroot,
-#      move /mnt/custom to /newroot/mnt/custom, and switch_root to /sbin/init.
+#   1. Mount devtmpfs/proc/sysfs/configfs and locate the custom partition read-only.
+#   2. Check for the one-shot flag /mnt/custom/boot-mainline.flag; otherwise poll
+#      /dev/input/event* for KEY_VOLUMEUP held down during a 1.5 s window.
+#   3. Flag present or Vol+: delete the flag, bring up the USB gadget, mount
+#      /mnt/custom/linux-rootfs.img through a loop device and switch_root into Debian.
+#   4. Otherwise (default): decompress flyme-kernel.gz into RAM, load the stock
+#      Flyme kernel + Magisk ramdisk + DTB + cmdline through static kexec and kexec -e.
+#   5. If any step fails, start the USB ECM/RNDIS + ACM telnet/serial emergency shell.
 #
 # Safety:
 #   - Host-side script only writes under the output directory.
-#   - Embedded /init only writes to the 32-byte misc BCB command field when needed.
-#   - It never formats, repartitions, or touches userdata/super/metadata.
+#   - Embedded /init never touches userdata/super/metadata/misc; its only possible
+#     persistent write is deleting the one-shot flag file on the custom partition.
 #
 # Usage:
 #   sh scripts/build-initramfs.sh
@@ -23,6 +24,8 @@
 #   BUSYBOX_SRC=/path/to/busybox-source            compile this source tree
 #   BUSYBOX_VERSION=1.36.1                         source tarball version to download
 #   CROSS_COMPILE=aarch64-linux-gnu-               cross toolchain prefix
+#   KEXEC_BIN=/path/to/static-aarch64-kexec        static kexec (or out/kexec-aarch64-static)
+#   KEYCHECK_BIN=/path/to/m2091-keycheck           static Vol+ helper (or out/m2091-keycheck-aarch64-static)
 #   M2091_OUT_DIR=/path/to/out                     default <repo>/out
 #   INITRAMFS_OUT=/path/to/initramfs.cpio.gz       default <out>/initramfs.cpio.gz
 #   USB_NET_MODE=auto|ecm|rndis                     default auto (ECM, then RNDIS)
@@ -44,6 +47,8 @@ USB_NET_MODE=${USB_NET_MODE:-auto}
 BUSYBOX_BIN=${BUSYBOX_BIN:-}
 BUSYBOX_SRC=${BUSYBOX_SRC:-}
 MODULES_DIR=${M2091_INITRAMFS_MODULES_DIR:-}
+KEXEC_BIN=${KEXEC_BIN:-}
+KEYCHECK_BIN=${KEYCHECK_BIN:-}
 
 die() {
     printf 'ERROR: %s\n' "$*" >&2
@@ -74,16 +79,22 @@ is_aarch64_elf() {
     return 0
 }
 
-verify_busybox() {
-    v_bin=$1
-    is_aarch64_elf "$v_bin" || die "BusyBox is not an AArch64 ELF: $v_bin"
+verify_static_arm64() {
+    v_label=$1
+    v_bin=$2
+    [ -f "$v_bin" ] && [ -s "$v_bin" ] || die "$v_label does not exist or is empty: $v_bin"
+    is_aarch64_elf "$v_bin" || die "$v_label is not an AArch64 ELF: $v_bin"
     if command -v file >/dev/null 2>&1; then
         if ! file "$v_bin" | grep -Eq 'statically linked|static-pie'; then
-            die "BusyBox is not statically linked (initramfs has no libc): $(file "$v_bin")"
+            die "$v_label is not statically linked (initramfs has no libc): $(file "$v_bin")"
         fi
     else
-        warn "Host has no 'file' command; cannot verify BusyBox is statically linked"
+        warn "Host has no 'file' command; cannot verify $v_label is statically linked"
     fi
+}
+
+verify_busybox() {
+    verify_static_arm64 BusyBox "$1"
 }
 
 set_busybox_cfg() {
@@ -166,6 +177,10 @@ build_busybox() {
         set_busybox_cfg CONFIG_CTTYHACK y .config
         set_busybox_cfg CONFIG_REBOOT y .config
         set_busybox_cfg CONFIG_POWEROFF y .config
+        # gunzip is used by /init to decompress flyme-kernel.gz into RAM before kexec.
+        set_busybox_cfg CONFIG_GZIP y .config
+        set_busybox_cfg CONFIG_GUNZIP y .config
+        set_busybox_cfg CONFIG_ZCAT y .config
         yes '' | make ARCH=arm64 CROSS_COMPILE="$CROSS_COMPILE" oldconfig >/dev/null 2>&1 || true
         grep -q '^CONFIG_STATIC=y$' .config || die "BusyBox oldconfig dropped CONFIG_STATIC=y"
         grep -q '^# CONFIG_PIE is not set$' .config || die "BusyBox .config still enables PIE"
@@ -192,26 +207,35 @@ copy_modules() {
 write_init_script() {
     cat > "$STAGE_DIR/init" <<'EOF'
 #!/bin/busybox sh
-# Meizu 17 Pro (m2091) mainline initramfs PID 1.
+# Meizu 17 Pro (m2091) reverse-jumper mainline initramfs PID 1.
+# Default: kexec the stock Flyme kernel from /mnt/custom/flyme/.
+# Vol+ at boot or /mnt/custom/boot-mainline.flag: switch_root into Debian.
 # Emergency access: USB gadget net 172.16.42.1/24 (host: 172.16.42.2/24), telnet port 23.
 
 set -u
 PATH=/bin:/sbin:/usr/bin:/usr/sbin
+export PATH
 
 mkdir -p /proc /sys /dev /run /tmp /mnt/custom /newroot
 mount -t devtmpfs devtmpfs /dev 2>/dev/null || true
+mkdir -p /dev/pts /dev/block/by-name /sys/kernel/config /sys/fs/pstore
 mount -t proc proc /proc 2>/dev/null || true
 mount -t sysfs sysfs /sys 2>/dev/null || true
 mount -t devpts devpts /dev/pts 2>/dev/null || true
 mount -t tmpfs -o mode=0755 tmpfs /run 2>/dev/null || true
 mount -t tmpfs -o mode=1777 tmpfs /tmp 2>/dev/null || true
-mkdir -p /dev/pts /dev/block/by-name /sys/kernel/config /sys/fs/pstore
+mount -t configfs none /sys/kernel/config 2>/dev/null || true
+mount -t pstore pstore /sys/fs/pstore 2>/dev/null || true
 
 [ -c /dev/console ] || mknod -m 600 /dev/console c 5 1 2>/dev/null || true
 [ -c /dev/null ] || mknod -m 666 /dev/null c 1 3 2>/dev/null || true
 
+FLYME_DIR=/mnt/custom/flyme
+FLAG_FILE=/mnt/custom/boot-mainline.flag
+CUSTOM_DEV=""
+
 log() {
-    msg="[m2091-initramfs] $*"
+    msg="[m2091-router] $*"
     printf '%s\n' "$msg"
     printf '<6>%s\n' "$msg" > /dev/kmsg 2>/dev/null || true
 }
@@ -237,108 +261,147 @@ find_part_dev() {
     return 1
 }
 
-clear_bcb() {
-    misc_dev=$(find_part_dev misc) || return 1
-    # BCB command field is exactly the first 32 bytes of misc. Never clear the rest.
-    cmd=$(dd if="$misc_dev" bs=1 count=32 2>/dev/null | tr -d '\000')
-    case "$cmd" in
-        *boot-recovery*)
-            log "clearing misc BCB command field (32 bytes at offset 0) on $misc_dev"
-            dd if=/dev/zero of="$misc_dev" bs=1 count=32 conv=notrunc 2>/dev/null || return 1
-            sync
-            ;;
-        *)
-            log "misc BCB not set to boot-recovery; no write needed"
-            ;;
-    esac
-    return 0
+# Try mounting a candidate at /mnt/custom. allow_rw=1 only for the known
+# PARTNAME=custom device, in case a journal replay is required. Unknown
+# partitions are only ever probed read-only.
+try_mount_candidate() {
+    mc_dev=$1
+    mc_allow_rw=${2:-0}
+    if mount -t ext4 -o ro,noatime "$mc_dev" /mnt/custom 2>/dev/null; then
+        if [ -f /mnt/custom/linux-rootfs.img ] || [ -d /mnt/custom/flyme ]; then
+            CUSTOM_DEV=$mc_dev
+            log "mounted custom partition $mc_dev read-only"
+            return 0
+        fi
+        umount /mnt/custom 2>/dev/null || true
+    fi
+    if [ "$mc_allow_rw" = "1" ]; then
+        if mount -t ext4 -o rw,noatime "$mc_dev" /mnt/custom 2>/dev/null; then
+            if [ -f /mnt/custom/linux-rootfs.img ] || [ -d /mnt/custom/flyme ]; then
+                CUSTOM_DEV=$mc_dev
+                log "mounted custom partition $mc_dev read-write (ro mount was refused)"
+                return 0
+            fi
+            umount /mnt/custom 2>/dev/null || true
+        fi
+    fi
+    return 1
 }
 
-mount -t pstore pstore /sys/fs/pstore 2>/dev/null || true
-
-# Wait briefly for UFS misc to appear, then clear BCB as early as possible.
-tries=0
-while [ "$tries" -lt 10 ]; do
-    mdev -s 2>/dev/null || true
-    if clear_bcb; then
-        BCB_CLEARED=1
-        break
-    fi
-    BCB_CLEARED=0
-    tries=$((tries + 1))
-    sleep 1
-done
-
-if [ -f /usr/sbin/setup-usb-gadget.sh ]; then
-    sh /usr/sbin/setup-usb-gadget.sh || log "USB gadget setup reported a failure"
-fi
-
-# Bring the gadget's network interface up with the fixed USB debug address.
-iface=""
-for _ in 1 2 3 4 5; do
-    for cand in usb0 rndis0 usb_ether; do
-        if [ -d "/sys/class/net/$cand" ]; then
-            iface=$cand
-            break
+mount_custom_partition() {
+    tries=0
+    while [ "$tries" -lt 30 ]; do
+        mdev -s 2>/dev/null || true
+        cand=$(find_part_dev custom 2>/dev/null) || cand=""
+        if [ -n "$cand" ] && [ -b "$cand" ]; then
+            if try_mount_candidate "$cand" 1; then
+                return 0
+            fi
         fi
+        # Fallback for kernels without PARTNAME in /sys/.../uevent: probe partition
+        # nodes read-only and look for our marker files. Never mounts anything rw.
+        for p in /dev/sd*[0-9]* /dev/mmcblk*p* /dev/block/sd*[0-9]*; do
+            [ -b "$p" ] || continue
+            [ "$p" = "$cand" ] && continue
+            if try_mount_candidate "$p" 0; then
+                return 0
+            fi
+        done
+        tries=$((tries + 1))
+        sleep 1
     done
-    [ -n "$iface" ] && break
-    sleep 1
-done
-if [ -n "$iface" ]; then
-    ip link set dev "$iface" up 2>/dev/null || true
-    ip addr flush dev "$iface" 2>/dev/null || true
-    ip addr add 172.16.42.1/24 dev "$iface" 2>/dev/null || true
-    log "USB network up: $iface 172.16.42.1/24"
-else
-    log "WARN: USB gadget network interface not found"
-fi
+    return 1
+}
 
-if command -v telnetd >/dev/null 2>&1; then
-    telnetd -l /bin/sh -p 23 2>/dev/null || telnetd 2>/dev/null || true
-    log "emergency telnetd listening on 172.16.42.1:23"
-fi
-
-if [ -c /dev/ttyGS0 ]; then
-    setsid sh -c 'exec sh </dev/ttyGS0 >/dev/ttyGS0 2>&1' >/dev/null 2>&1 &
-    log "ACM shell attached to /dev/ttyGS0"
-fi
-
-CUSTOM_DEV=""
-MOUNT_CUSTOM_OK=0
-ROOTFS_MOUNTED=0
-ROOTFS_IMG=/mnt/custom/linux-rootfs.img
-
-log "waiting for custom partition"
-tries=0
-while [ "$tries" -lt 30 ]; do
-    mdev -s 2>/dev/null || true
-    custom_try=$(find_part_dev custom 2>/dev/null) || custom_try=""
-    if [ -n "$custom_try" ] && [ -b "$custom_try" ]; then
-        CUSTOM_DEV=$custom_try
-        break
-    fi
-    tries=$((tries + 1))
-    sleep 1
-done
-
-if [ -z "$CUSTOM_DEV" ]; then
-    log "ERROR: custom partition not found after 30s"
-else
-    log "custom partition: $CUSTOM_DEV"
-    if [ "$BCB_CLEARED" -eq 0 ]; then
-        log "retrying misc BCB cleanup now that UFS is up"
-        clear_bcb || log "WARN: misc BCB cleanup retry failed"
-    fi
-    if mount -t ext4 -o rw,noatime "$CUSTOM_DEV" /mnt/custom; then
-        MOUNT_CUSTOM_OK=1
-        log "mounted $CUSTOM_DEV at /mnt/custom"
+setup_usb_gadget() {
+    if [ -f /usr/sbin/setup-usb-gadget.sh ]; then
+        sh /usr/sbin/setup-usb-gadget.sh || log "USB gadget setup reported a failure"
     else
-        log "ERROR: failed to mount custom ext4 at /mnt/custom"
+        log "WARN: /usr/sbin/setup-usb-gadget.sh missing"
+        return 0
     fi
-fi
+    iface=""
+    for _ in 1 2 3 4 5; do
+        for cand_if in usb0 rndis0 usb_ether; do
+            if [ -d "/sys/class/net/$cand_if" ]; then
+                iface=$cand_if
+                break
+            fi
+        done
+        [ -n "$iface" ] && break
+        sleep 1
+    done
+    if [ -n "$iface" ]; then
+        ip link set dev "$iface" up 2>/dev/null || true
+        ip addr flush dev "$iface" 2>/dev/null || true
+        ip addr add 172.16.42.1/24 dev "$iface" 2>/dev/null || true
+        log "USB network up: $iface 172.16.42.1/24"
+    else
+        log "WARN: USB gadget network interface not found"
+    fi
+}
 
-if [ "$MOUNT_CUSTOM_OK" -eq 1 ] && [ -f "$ROOTFS_IMG" ]; then
+start_emergency_shells() {
+    if command -v telnetd >/dev/null 2>&1; then
+        telnetd -l /bin/sh -p 23 2>/dev/null || telnetd 2>/dev/null || true
+        log "emergency telnetd listening on 172.16.42.1:23"
+    fi
+    if [ -c /dev/ttyGS0 ]; then
+        setsid sh -c 'exec sh </dev/ttyGS0 >/dev/ttyGS0 2>&1' >/dev/null 2>&1 &
+        log "ACM shell attached to /dev/ttyGS0"
+    fi
+    if [ -c /dev/console ]; then
+        setsid sh -c 'exec sh -i </dev/console >/dev/console 2>&1' >/dev/null 2>&1 &
+    fi
+}
+
+# Default route: decompress the original Flyme kernel into RAM, then kexec the
+# untouched stock kernel + Magisk ramdisk + stock DTB with the captured cmdline.
+boot_flyme() {
+    [ -x /sbin/kexec ] || { log "ERROR: /sbin/kexec missing"; return 1; }
+    [ -d "$FLYME_DIR" ] || { log "ERROR: $FLYME_DIR missing"; return 1; }
+    for f in flyme-kernel.gz flyme-ramdisk.cpio.gz flyme-dtb flyme-cmdline.txt; do
+        [ -s "$FLYME_DIR/$f" ] || { log "ERROR: missing/empty $FLYME_DIR/$f"; return 1; }
+    done
+    RAW_KERNEL=/run/flyme-kernel
+    rm -f "$RAW_KERNEL"
+    log "decompressing $FLYME_DIR/flyme-kernel.gz to $RAW_KERNEL"
+    if ! gunzip -c "$FLYME_DIR/flyme-kernel.gz" > "$RAW_KERNEL"; then
+        log "ERROR: gunzip of flyme-kernel.gz failed"
+        rm -f "$RAW_KERNEL"
+        return 1
+    fi
+    ksize=$(wc -c < "$RAW_KERNEL" | tr -d ' ')
+    log "raw Flyme kernel size: $ksize bytes"
+    if [ "$ksize" -lt 1000000 ]; then
+        log "ERROR: decompressed Flyme kernel suspiciously small: $ksize"
+        return 1
+    fi
+    FLYME_CMDLINE=$(tr -d '\r\n' < "$FLYME_DIR/flyme-cmdline.txt")
+    if [ -z "$FLYME_CMDLINE" ]; then
+        log "ERROR: flyme-cmdline.txt is empty"
+        return 1
+    fi
+    log "kexec -l: stock Flyme kernel + stock ramdisk + stock dtb (cmdline ${#FLYME_CMDLINE} chars)"
+    if ! /sbin/kexec -l "$RAW_KERNEL" \
+            --initrd="$FLYME_DIR/flyme-ramdisk.cpio.gz" \
+            --dtb="$FLYME_DIR/flyme-dtb" \
+            --command-line="$FLYME_CMDLINE"; then
+        log "ERROR: kexec -l failed"
+        return 1
+    fi
+    log "kexec -e -> stock Flyme"
+    /sbin/kexec -e
+    log "ERROR: kexec -e returned"
+    return 1
+}
+
+# Vol+/flag route: attach linux-rootfs.img and switch_root into Debian. Only
+# returns on failure (switch_root replaces PID 1 on success).
+switch_root_debian() {
+    ROOTFS_IMG=/mnt/custom/linux-rootfs.img
+    [ -f "$ROOTFS_IMG" ] || { log "ERROR: missing $ROOTFS_IMG"; return 1; }
+    setup_usb_gadget
     modprobe loop 2>/dev/null || true
     LOOP_DEV=""
     for i in 0 1 2 3 4 5 6 7; do
@@ -349,22 +412,22 @@ if [ "$MOUNT_CUSTOM_OK" -eq 1 ] && [ -f "$ROOTFS_IMG" ]; then
             break
         fi
     done
-    if [ -n "$LOOP_DEV" ]; then
-        log "attached $ROOTFS_IMG to $LOOP_DEV"
-        if mount -t ext4 -o rw,noatime "$LOOP_DEV" /newroot; then
-            ROOTFS_MOUNTED=1
-        else
-            log "ERROR: failed to mount $LOOP_DEV at /newroot"
-            losetup -d "$LOOP_DEV" 2>/dev/null || true
-        fi
-    else
+    if [ -z "$LOOP_DEV" ]; then
         log "ERROR: losetup failed for $ROOTFS_IMG"
+        return 1
     fi
-else
-    log "ERROR: rootfs image not available at $ROOTFS_IMG"
-fi
-
-if [ "$ROOTFS_MOUNTED" -eq 1 ]; then
+    log "attached $ROOTFS_IMG to $LOOP_DEV"
+    if ! mount -t ext4 -o rw,noatime "$LOOP_DEV" /newroot; then
+        log "ERROR: failed to mount $LOOP_DEV at /newroot"
+        losetup -d "$LOOP_DEV" 2>/dev/null || true
+        return 1
+    fi
+    if [ ! -e /newroot/sbin/init ]; then
+        log "ERROR: /newroot/sbin/init missing; refusing switch_root"
+        umount /newroot 2>/dev/null || true
+        losetup -d "$LOOP_DEV" 2>/dev/null || true
+        return 1
+    fi
     mkdir -p /newroot/dev /newroot/proc /newroot/sys /newroot/run /newroot/tmp /newroot/mnt/custom
     mount --move /dev /newroot/dev 2>/dev/null || log "WARN: move /dev failed"
     mount --move /proc /newroot/proc 2>/dev/null || log "WARN: move /proc failed"
@@ -373,17 +436,80 @@ if [ "$ROOTFS_MOUNTED" -eq 1 ]; then
     mount --move /tmp /newroot/tmp 2>/dev/null || log "WARN: move /tmp failed"
     mount --move /mnt/custom /newroot/mnt/custom 2>/dev/null || log "WARN: move /mnt/custom failed"
     killall telnetd 2>/dev/null || true
-    log "switch_root -> /newroot/sbin/init"
+    log "switch_root -> /newroot/sbin/init (Debian)"
     exec switch_root /newroot /sbin/init
     log "ERROR: switch_root failed"
+    return 1
+}
+
+emergency_shell() {
+    log "=== EMERGENCY INITRAMFS SHELL ==="
+    log "USB net 172.16.42.1/24 (host 172.16.42.2/24), telnet 172.16.42.1, or ACM serial"
+    setup_usb_gadget
+    start_emergency_shells
+    while true; do
+        sleep 3600
+    done
+}
+
+# ---------------------------------------------------------------------------
+# Main routing flow
+# ---------------------------------------------------------------------------
+if ! mount_custom_partition; then
+    log "ERROR: custom partition not found or not mountable after 30s"
+    emergency_shell
 fi
 
-log "=== EMERGENCY INITRAMFS SHELL ==="
-log "USB net device IP 172.16.42.1/24; set host IP 172.16.42.2/24 and telnet 172.16.42.1"
-if command -v telnetd >/dev/null 2>&1; then
-    telnetd -l /bin/sh -p 23 2>/dev/null || telnetd 2>/dev/null || true
+WANT_MAINLINE=0
+ROUTE_REASON=""
+
+if [ -f "$FLAG_FILE" ]; then
+    WANT_MAINLINE=1
+    ROUTE_REASON="one-shot flag $FLAG_FILE"
+else
+    if [ -x /bin/m2091-keycheck ]; then
+        if /bin/m2091-keycheck 1500; then
+            WANT_MAINLINE=1
+            ROUTE_REASON="KEY_VOLUMEUP held during 1.5s window"
+        else
+            log "KEY_VOLUMEUP not held within 1.5s"
+        fi
+    else
+        log "WARN: /bin/m2091-keycheck missing; Vol+ detection disabled"
+    fi
 fi
-exec sh -i
+
+if [ "$WANT_MAINLINE" -eq 1 ]; then
+    log "route: mainline Debian ($ROUTE_REASON)"
+    if [ -f "$FLAG_FILE" ]; then
+        # custom was mounted read-only; remount rw only to consume the one-shot flag.
+        if touch /mnt/custom/.router-rw-test 2>/dev/null; then
+            rm -f /mnt/custom/.router-rw-test
+        else
+            umount /mnt/custom 2>/dev/null || true
+            mount -t ext4 -o rw,noatime "$CUSTOM_DEV" /mnt/custom 2>/dev/null || \
+                log "WARN: failed to remount custom rw for flag removal"
+        fi
+        if rm -f "$FLAG_FILE"; then
+            sync
+            log "removed one-shot flag $FLAG_FILE"
+        else
+            log "WARN: could not remove flag file $FLAG_FILE"
+        fi
+    fi
+    if switch_root_debian; then
+        :
+    fi
+    log "ERROR: Debian route failed; falling back to Flyme kexec route"
+fi
+
+log "route: stock Flyme via kexec (default)"
+if boot_flyme; then
+    :
+fi
+
+log "ERROR: Flyme kexec route failed"
+emergency_shell
 EOF
     chmod 0755 "$STAGE_DIR/init"
 }
@@ -528,6 +654,33 @@ with open(out_path, "wb") as fh:
 PYEOF
 }
 
+resolve_kexec_bin() {
+    if [ -z "$KEXEC_BIN" ] && [ -f "$OUT_DIR/kexec-aarch64-static" ]; then
+        KEXEC_BIN="$OUT_DIR/kexec-aarch64-static"
+    fi
+    [ -n "$KEXEC_BIN" ] || die "KEXEC_BIN not set and $OUT_DIR/kexec-aarch64-static not found. Build static AArch64 kexec-tools (see .github/workflows/build-initramfs.yml) or pass KEXEC_BIN=..."
+    verify_static_arm64 kexec "$KEXEC_BIN"
+}
+
+resolve_keycheck_bin() {
+    if [ -z "$KEYCHECK_BIN" ] && [ -f "$OUT_DIR/m2091-keycheck-aarch64-static" ]; then
+        KEYCHECK_BIN="$OUT_DIR/m2091-keycheck-aarch64-static"
+    fi
+    if [ -n "$KEYCHECK_BIN" ]; then
+        verify_static_arm64 m2091-keycheck "$KEYCHECK_BIN"
+        return 0
+    fi
+    kc_src="$REPO_DIR/scripts/initramfs-utils/m2091-keycheck.c"
+    [ -f "$kc_src" ] || die "m2091-keycheck source missing: $kc_src"
+    kc_cc="${CROSS_COMPILE}gcc"
+    command -v "$kc_cc" >/dev/null 2>&1 || die "KEYCHECK_BIN not set and cross compiler '$kc_cc' not found"
+    kc_out="$OUT_DIR/m2091-keycheck-aarch64-static"
+    printf 'Compiling static m2091-keycheck with %s\n' "$kc_cc" >&2
+    "$kc_cc" -static -Os -s -Wall -Wextra -o "$kc_out" "$kc_src" || die "failed to compile m2091-keycheck"
+    KEYCHECK_BIN="$kc_out"
+    verify_static_arm64 m2091-keycheck "$KEYCHECK_BIN"
+}
+
 main() {
     command -v python3 >/dev/null 2>&1 || die "python3 is required to pack initramfs.cpio"
 
@@ -540,6 +693,8 @@ main() {
     mkdir -p "$(dirname -- "$INITRAMFS_OUT")"
 
     build_busybox
+    resolve_kexec_bin
+    resolve_keycheck_bin
 
     rm -rf "$STAGE_DIR"
     mkdir -p "$STAGE_DIR/bin" "$STAGE_DIR/sbin" "$STAGE_DIR/usr/bin" \
@@ -550,6 +705,10 @@ main() {
 
     cp "$BUSYBOX_BIN" "$STAGE_DIR/bin/busybox"
     chmod 0755 "$STAGE_DIR/bin/busybox"
+    cp "$KEXEC_BIN" "$STAGE_DIR/sbin/kexec"
+    chmod 0755 "$STAGE_DIR/sbin/kexec"
+    cp "$KEYCHECK_BIN" "$STAGE_DIR/bin/m2091-keycheck"
+    chmod 0755 "$STAGE_DIR/bin/m2091-keycheck"
 
     # Create applet symlinks manually (the AArch64 binary cannot be executed on the build host).
     for applet in \
@@ -557,7 +716,7 @@ main() {
         head tail sed awk find basename dirname readlink mkdir mknod sleep \
         sync cat echo printf ls test '[' chmod chown cp mv rm ln touch dmesg \
         insmod modprobe poweroff reboot halt mountpoint getty cttyhack env \
-        ps kill killall pkill ip ifconfig udhcpc telnetd setsid; do
+        ps kill killall pkill ip ifconfig udhcpc telnetd setsid gzip gunzip zcat; do
         ln -sf busybox "$STAGE_DIR/bin/$applet"
     done
     ln -sf /bin/busybox "$STAGE_DIR/sbin/switch_root"
@@ -584,6 +743,8 @@ main() {
         printf 'output=%s\n' "$INITRAMFS_OUT"
         printf 'size_bytes=%s\n' "$size"
         printf 'sha256=%s\n' "$sha"
+        printf 'kexec_sha256=%s\n' "$(sha256_host "$KEXEC_BIN")"
+        printf 'keycheck_sha256=%s\n' "$(sha256_host "$KEYCHECK_BIN")"
     } > "$OUT_DIR/initramfs-build-info.txt"
 
     printf '\nInitramfs complete:\n'

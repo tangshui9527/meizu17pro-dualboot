@@ -5,6 +5,8 @@ on:
   push:
     paths:
       - 'scripts/build-initramfs.sh'
+      - 'scripts/build-kexec-static.sh'
+      - 'scripts/initramfs-utils/**'
       - '.github/workflows/build-initramfs.yml'
 
 permissions:
@@ -26,9 +28,17 @@ jobs:
             build-essential gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu \
             libc6-dev-arm64-cross bzip2 cpio gzip python3
 
+      - name: Build static AArch64 kexec-tools
+        env:
+          M2091_OUT_DIR: ${{ github.workspace }}/out
+        run: |
+          set -euo pipefail
+          sh scripts/build-kexec-static.sh
+
       - name: Build static AArch64 BusyBox initramfs
         env:
           M2091_OUT_DIR: ${{ github.workspace }}/out
+          KEXEC_BIN: ${{ github.workspace }}/out/kexec-aarch64-static
         run: |
           set -euo pipefail
           sh scripts/build-initramfs.sh
