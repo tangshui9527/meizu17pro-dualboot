@@ -460,6 +460,10 @@ if ! mount_custom_partition; then
     emergency_shell
 fi
 
+# Bring up the USB emergency channel unconditionally before route decisions.
+setup_usb_gadget
+start_emergency_shells
+
 WANT_MAINLINE=0
 ROUTE_REASON=""
 
@@ -503,12 +507,22 @@ if [ "$WANT_MAINLINE" -eq 1 ]; then
     log "ERROR: Debian route failed; falling back to Flyme kexec route"
 fi
 
-log "route: stock Flyme via kexec (default)"
-if boot_flyme; then
-    :
+KEXEC_WANT=0
+if grep -q "kexec_flyme=1" /proc/cmdline 2>/dev/null; then
+    KEXEC_WANT=1
+    log "kexec_flyme=1 requested via cmdline"
 fi
 
-log "ERROR: Flyme kexec route failed"
+if [ "$KEXEC_WANT" -eq 1 ]; then
+    log "route: stock Flyme via kexec (cmdline opt-in); 20s window for emergency shell"
+    sleep 20
+    if boot_flyme; then
+        :
+    fi
+    log "ERROR: Flyme kexec route failed"
+else
+    log "route: emergency shell (kexec disabled; kexec_flyme=1 to enable)"
+fi
 emergency_shell
 EOF
     chmod 0755 "$STAGE_DIR/init"
