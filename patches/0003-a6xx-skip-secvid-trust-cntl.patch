@@ -1,5 +1,5 @@
---- a/drivers/gpu/drm/msm/adreno/a6xx.c
-+++ b/drivers/gpu/drm/msm/adreno/a6xx.c
+--- a/drivers/gpu/drm/msm/adreno/a6xx_gpu.c
++++ b/drivers/gpu/drm/msm/adreno/a6xx_gpu.c
 @@ -1512,8 +1512,12 @@
  		 * if you mess this up you are about to crash horribly)
  		 */

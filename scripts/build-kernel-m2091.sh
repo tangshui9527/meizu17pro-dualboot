@@ -66,7 +66,7 @@ if ! grep -q "asynchronous SError and panics" drivers/pinctrl/qcom/pinctrl-msm.c
 fi
 # Experiment A (m2091 GPU): skipping the SECVID_TRUST_CNTL write, which
 # hard-hangs this device (TZ/XPU violation) when zap-shader is unavailable.
-if ! grep -q "m2091 experiment A" drivers/gpu/drm/msm/adreno/a6xx.c; then
+if ! grep -q "m2091 experiment A" drivers/gpu/drm/msm/adreno/a6xx_gpu.c; then
     patch -p1 < "$REPO_DIR/patches/0003-a6xx-skip-secvid-trust-cntl.patch"
 fi
 if ! grep -q "$DTB_NAME" arch/arm64/boot/dts/qcom/Makefile; then
