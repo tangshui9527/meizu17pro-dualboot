@@ -40,6 +40,10 @@ def main() -> int:
     ap.add_argument("--pad-size", type=lambda x: int(x, 0), default=64 * 1024 * 1024)
     ap.add_argument("--os-version", type=lambda x: int(x, 0), default=0x1600016B)
     ap.add_argument("--append-cmdline", default="")
+    ap.add_argument(
+        "--cmdline-file", default="",
+        help="raw 1536-byte cmdline area (512-byte cmdline + 1024-byte extra_cmdline) copied verbatim",
+    )
     args = ap.parse_args()
 
     kernel = open(args.kernel, "rb").read()
@@ -62,11 +66,21 @@ def main() -> int:
         sha.update(blob)
     image_id = sha.digest() + b"\0" * (32 - len(sha.digest()))
 
-    cmdline = (STOCK_CMDLINE + args.append_cmdline).encode("ascii")
-    if len(cmdline) >= 512:
-        print("cmdline too long", file=sys.stderr)
-        return 2
-    cmdline_buf = cmdline + b"\0" * (512 - len(cmdline))
+    if args.cmdline_file:
+        raw_cmd = open(args.cmdline_file, "rb").read()
+        if len(raw_cmd) > 1536:
+            print("cmdline file must be <= 1536 bytes", file=sys.stderr)
+            return 2
+        raw_cmd = raw_cmd + b"\0" * (1536 - len(raw_cmd))
+        cmdline_buf = raw_cmd[:512]
+        extra_cmdline_buf = raw_cmd[512:1536]
+    else:
+        cmdline = (STOCK_CMDLINE + args.append_cmdline).encode("ascii")
+        if len(cmdline) >= 512:
+            print("cmdline too long", file=sys.stderr)
+            return 2
+        cmdline_buf = cmdline + b"\0" * (512 - len(cmdline))
+        extra_cmdline_buf = b"\0" * 1024
 
     header = bytearray()
     header += b"ANDROID!"
@@ -81,7 +95,7 @@ def main() -> int:
     header += b"\0" * 16
     header += cmdline_buf
     header += image_id
-    header += b"\0" * 1024  # extra_cmdline
+    header += extra_cmdline_buf  # extra_cmdline
     header += struct.pack(
         "<IQI2I",
         len(dtbo), dtbo_offset, HEADER_V2_SIZE, len(dtb), 0x01F00000,

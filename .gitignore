@@ -12,3 +12,5 @@ build/
 linux/
 .cache/
 .DS_Store
+# Local user downloads (TWRP rar etc.)
+downloads/
