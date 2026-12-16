@@ -1,0 +1,17 @@
+--- a/drivers/gpu/drm/msm/adreno/a6xx.c
++++ b/drivers/gpu/drm/msm/adreno/a6xx.c
+@@ -1512,8 +1512,12 @@
+ 		 * if you mess this up you are about to crash horribly)
+ 		 */
+ 		dev_warn_once(gpu->dev->dev,
+-			"Zap shader not enabled - using SECVID_TRUST_CNTL instead\n");
+-		gpu_write(gpu, REG_A6XX_RBBM_SECVID_TRUST_CNTL, 0x0);
++			"Zap shader not enabled - skipping SECVID_TRUST_CNTL write (m2091 experiment A)\n");
++		/*
++		 * EXPERIMENT A (m2091): writing SECVID_TRUST_CNTL hard-hangs this
++		 * device (TZ/XPU violation).  Skip the write and continue hw_init
++		 * to observe how far the GPU gets without clearing secure mode.
++		 */
+ 		ret = 0;
+ 	} else {
+ 		return ret;
