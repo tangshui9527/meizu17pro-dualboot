@@ -151,3 +151,12 @@ python3 scripts/add-avb-hash-footer.py <input.img> <out.img> --partition-name re
 2. **可选**：`/cache/to-linux.sh` 可能在 Flyme 清 cache 时被删 → 可把脚本另放 `/custom/to-linux.sh`（Flyme 里 `/vendor/custom/to-linux.sh` 只读可执行），脚本已兼容从 cache 读镜像。
 3. **永不**：在 Flyme 里点整包 OTA。
 4. 把 `downloads/` 加进 .gitignore。
+
+---
+
+## 9. 2026-12-17 晚：Debian 桌面 bring-up（触摸 / 电量计 / 旁路供电 / 电源键）
+
+- 触摸 Synaptics S3706B（i2c13 0x20, rmi4）、Meizu m2091 panel 驱动、PM8150B FG gen4 / SMB5 旁路供电、电源键息屏/亮屏均已验证，见 `docs/m2091-debian-bringup.md`。
+- 内核补丁：`patches/0004-m2091-touch-panel-power-bringup.patch`（`scripts/build-kernel-m2091.sh` 已自动应用）。
+- 新驱动源码：`panel-driver/panel-meizu-m2091.c`、`power-driver/qcom_fg_gen4.c`、`power-driver/qcom_smb5.c`。
+- 电源键脚本与 udev 规则：`scripts/m2091-powerkey.sh`、`scripts/udev/99-backlight-perms.rules`。

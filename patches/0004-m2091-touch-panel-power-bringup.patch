@@ -1,0 +1,1251 @@
+diff --git a/drivers/dma/qcom/gpi.c b/drivers/dma/qcom/gpi.c
+index a5055a627..ff58812d6 100644
+--- a/drivers/dma/qcom/gpi.c
++++ b/drivers/dma/qcom/gpi.c
+@@ -7,6 +7,7 @@
+ #include <dt-bindings/dma/qcom-gpi.h>
+ #include <linux/bitfield.h>
+ #include <linux/dma-mapping.h>
++
+ #include <linux/dmaengine.h>
+ #include <linux/module.h>
+ #include <linux/of_dma.h>
+@@ -695,8 +696,8 @@ static int gpi_send_cmd(struct gpii *gpii, struct gchan *gchan,
+ 	timeout = wait_for_completion_timeout(&gpii->cmd_completion,
+ 					      msecs_to_jiffies(CMD_TIMEOUT_MS));
+ 	if (!timeout) {
+-		dev_err(gpii->gpi_dev->dev, "cmd: %s completion timeout:%u\n",
+-			TO_GPI_CMD_STR(gpi_cmd), chid);
++		dev_err(gpii->gpi_dev->dev, "cmd: %s completion timeout:%u irq:%d\n",
++			TO_GPI_CMD_STR(gpi_cmd), chid, gpii->irq);
+ 		return -EIO;
+ 	}
+ 
+@@ -2305,7 +2306,7 @@ static const struct of_device_id gpi_of_match[] = {
+ 	 */
+ 	{ .compatible = "qcom,sc7280-gpi-dma", .data = (void *)0x10000 },
+ 	{ .compatible = "qcom,sm8150-gpi-dma", .data = (void *)0x0 },
+-	{ .compatible = "qcom,sm8250-gpi-dma", .data = (void *)0x0 },
++	{ .compatible = "qcom,sm8250-gpi-dma", .data = (void *)0x6000 },
+ 	{ .compatible = "qcom,sm8350-gpi-dma", .data = (void *)0x10000 },
+ 	{ .compatible = "qcom,sm8450-gpi-dma", .data = (void *)0x10000 },
+ 	{ },
+diff --git a/drivers/gpu/drm/panel/Kconfig b/drivers/gpu/drm/panel/Kconfig
+index 67fc67134..734c3c438 100644
+--- a/drivers/gpu/drm/panel/Kconfig
++++ b/drivers/gpu/drm/panel/Kconfig
+@@ -1418,3 +1418,12 @@ config DRM_PANEL_XINPENG_XPP055C272
+ 	  XPP055C272 controller for 720x1280 LCD panels with MIPI/RGB/SPI
+ 	  system interfaces.
+ endmenu
++config DRM_PANEL_MEIZU_M2091
++	tristate "Meizu 17 Pro (m2091) AMOLED DSI command-mode panel"
++	depends on OF
++	depends on DRM_MIPI_DSI
++	depends on BACKLIGHT_CLASS_DEVICE
++	help
++	  Say Y here if you want to enable support for the Meizu 17 Pro
++	  (m2091) 1080x2340 AMOLED panel (DSI command mode with DSC 1.1).
++	  To compile this driver as a module, choose M here.
+diff --git a/drivers/gpu/drm/panel/Makefile b/drivers/gpu/drm/panel/Makefile
+index 3b523cf37..0520228c4 100644
+--- a/drivers/gpu/drm/panel/Makefile
++++ b/drivers/gpu/drm/panel/Makefile
+@@ -137,3 +137,4 @@ obj-$(CONFIG_DRM_PANEL_VISIONOX_VTDR6130) += panel-visionox-vtdr6130.o
+ obj-$(CONFIG_DRM_PANEL_VISIONOX_R66451) += panel-visionox-r66451.o
+ obj-$(CONFIG_DRM_PANEL_WIDECHIPS_WS2401) += panel-widechips-ws2401.o
+ obj-$(CONFIG_DRM_PANEL_XINPENG_XPP055C272) += panel-xinpeng-xpp055c272.o
++obj-$(CONFIG_DRM_PANEL_MEIZU_M2091) += panel-meizu-m2091.o
+diff --git a/drivers/gpu/drm/panel/panel-meizu-m2091.c b/drivers/gpu/drm/panel/panel-meizu-m2091.c
+new file mode 100644
+index 000000000..5b15d5c0f
+--- /dev/null
++++ b/drivers/gpu/drm/panel/panel-meizu-m2091.c
+@@ -0,0 +1,389 @@
++// SPDX-License-Identifier: GPL-2.0+
++/*
++ * Meizu 17 Pro (m2091) 1080x2340 AMOLED DSI command-mode panel with DSC.
++ *
++ * Panel driver written from the stock Flyme runtime device tree node
++ * "qcom,mdss_dsi_meizu_amoled_cmd" (1080x2340, 4 lanes, cmd mode,
++ * DSC 1.1 with two 540x30 slices per packet, 8bpc/8bpp, block prediction,
++ * DCS backlight 1..1023, reset via PM8150 GPIO3, TE via TLMM GPIO66).
++ * 90 Hz mode first; 60/120 Hz timing switch can be added later.
++ */
++
++#include <linux/backlight.h>
++#include <linux/delay.h>
++#include <linux/gpio/consumer.h>
++#include <linux/module.h>
++#include <linux/of.h>
++#include <linux/regulator/consumer.h>
++
++#include <drm/display/drm_dsc.h>
++#include <drm/drm_mipi_dsi.h>
++#include <drm/drm_modes.h>
++#include <drm/drm_panel.h>
++#include <video/mipi_display.h>
++
++#define MEIZU_CMD_MAX_LEN 130
++
++struct meizu_cmd {
++	u8 type;
++	u8 wait_ms;
++	u8 len;
++	u8 data[MEIZU_CMD_MAX_LEN];
++};
++
++#define to_meizu_panel(p) container_of(p, struct meizu_panel, panel)
++
++struct meizu_panel {
++	struct drm_panel panel;
++	struct mipi_dsi_device *dsi;
++	struct drm_dsc_config dsc;
++	struct gpio_desc *reset;
++	struct regulator *vddio, *vdd, *vddi, *vci, *vddd;
++	struct backlight_device *bl;
++	bool prepared, enabled;
++};
++
++static int meizu_bl_update(struct backlight_device *bl);
++
++static const struct meizu_cmd on_cmds_90hz[] = {
++	{ .type = 0x39, .wait_ms = 0, .len = 2, .data = { 0x9d, 0x01 } },
++	{ .type = 0x39, .wait_ms = 0, .len = 129, .data = { 0x9e, 0x11, 0x00, 0x00, 0x89, 0x30, 0x80, 0x09, 0x24, 0x04, 0x38, 0x00, 0x1e, 0x02, 0x1c, 0x02, 0x1c, 0x02, 0x00, 0x02, 0x0e, 0x00, 0x20, 0x02, 0xe3, 0x00, 0x07, 0x00, 0x0c, 0x03, 0x50, 0x03, 0x64, 0x18, 0x00, 0x10, 0xf0, 0x03, 0x0c, 0x20, 0x00, 0x06, 0x0b, 0x0b, 0x33, 0x0e, 0x1c, 0x2a, 0x38, 0x46, 0x54, 0x62, 0x69, 0x70, 0x77, 0x79, 0x7b, 0x7d, 0x7e, 0x01, 0x02, 0x01, 0x00, 0x09, 0x40, 0x09, 0xbe, 0x19, 0xfc, 0x19, 0xfa, 0x19, 0xf8, 0x1a, 0x38, 0x1a, 0x78, 0x1a, 0xb6, 0x2a, 0xf6, 0x2b, 0x34, 0x2b, 0x74, 0x3b, 0x74, 0x6b, 0xf4, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 } },
++	{ .type = 0x15, .wait_ms = 20, .len = 2, .data = { 0x11, 0x00 } },
++	{ .type = 0x39, .wait_ms = 0, .len = 3, .data = { 0xc2, 0x0d, 0x2f } },
++	{ .type = 0x39, .wait_ms = 0, .len = 3, .data = { 0xf0, 0x5a, 0x5a } },
++	{ .type = 0x39, .wait_ms = 0, .len = 2, .data = { 0x60, 0x10 } },
++	{ .type = 0x39, .wait_ms = 0, .len = 2, .data = { 0xb0, 0x01 } },
++	{ .type = 0x39, .wait_ms = 0, .len = 4, .data = { 0xe4, 0x93, 0x6d, 0x8c } },
++	{ .type = 0x39, .wait_ms = 0, .len = 15, .data = { 0xe9, 0x11, 0x75, 0x93, 0x6d, 0x8c, 0x4b, 0x17, 0xac, 0x4b, 0x17, 0xac, 0x00, 0x19, 0x19 } },
++	{ .type = 0x39, .wait_ms = 0, .len = 2, .data = { 0xb0, 0x02 } },
++	{ .type = 0x39, .wait_ms = 0, .len = 5, .data = { 0xec, 0x02, 0xc3, 0xc2, 0x42 } },
++	{ .type = 0x39, .wait_ms = 0, .len = 2, .data = { 0xb0, 0x0d } },
++	{ .type = 0x39, .wait_ms = 0, .len = 2, .data = { 0xec, 0x19 } },
++	{ .type = 0x39, .wait_ms = 0, .len = 2, .data = { 0xb0, 0x11 } },
++	{ .type = 0x39, .wait_ms = 0, .len = 2, .data = { 0xd7, 0x00 } },
++	{ .type = 0x15, .wait_ms = 0, .len = 2, .data = { 0x35, 0x00 } },
++	{ .type = 0x39, .wait_ms = 0, .len = 5, .data = { 0x2a, 0x00, 0x00, 0x04, 0x37 } },
++	{ .type = 0x39, .wait_ms = 0, .len = 5, .data = { 0x2b, 0x00, 0x00, 0x09, 0x23 } },
++	{ .type = 0x15, .wait_ms = 0, .len = 2, .data = { 0xb0, 0x05 } },
++	{ .type = 0x15, .wait_ms = 0, .len = 2, .data = { 0xb7, 0x93 } },
++	{ .type = 0x15, .wait_ms = 0, .len = 2, .data = { 0x53, 0x20 } },
++	{ .type = 0x39, .wait_ms = 0, .len = 3, .data = { 0x51, 0x00, 0x00 } },
++	{ .type = 0x15, .wait_ms = 0, .len = 2, .data = { 0x81, 0x92 } },
++	{ .type = 0x15, .wait_ms = 0, .len = 2, .data = { 0xb0, 0x01 } },
++	{ .type = 0x39, .wait_ms = 0, .len = 22, .data = { 0xb1, 0xc5, 0x07, 0x05, 0x44, 0xf0, 0x13, 0x06, 0x07, 0xd1, 0x4a, 0xf6, 0xe6, 0xca, 0x0d, 0xd6, 0xff, 0xf0, 0x18, 0xff, 0xff, 0xff } },
++	{ .type = 0x15, .wait_ms = 0, .len = 2, .data = { 0xb0, 0x16 } },
++	{ .type = 0x39, .wait_ms = 0, .len = 22, .data = { 0xb1, 0xff, 0x09, 0x06, 0x00, 0xf2, 0x0b, 0x05, 0x08, 0xd9, 0x00, 0xf7, 0xe4, 0xff, 0x10, 0xcf, 0xff, 0xf1, 0x10, 0xff, 0xff, 0xff } },
++	{ .type = 0x15, .wait_ms = 0, .len = 2, .data = { 0xb0, 0x2b } },
++	{ .type = 0x39, .wait_ms = 0, .len = 22, .data = { 0xb1, 0xe0, 0x00, 0x00, 0x18, 0xff, 0x00, 0x06, 0x07, 0xca, 0x20, 0xff, 0xea, 0xdc, 0x05, 0xce, 0xff, 0xf6, 0x00, 0xff, 0xff, 0xff } },
++	{ .type = 0x15, .wait_ms = 20, .len = 2, .data = { 0xb1, 0x00 } },
++	{ .type = 0x39, .wait_ms = 120, .len = 3, .data = { 0xf0, 0xa5, 0xa5 } },
++	{ .type = 0x05, .wait_ms = 0, .len = 1, .data = { 0x29 } },
++};
++
++static const struct meizu_cmd off_cmds[] = {
++	{ .type = 0x05, .wait_ms = 20, .len = 1, .data = { 0x28 } },
++	{ .type = 0x05, .wait_ms = 120, .len = 1, .data = { 0x10 } },
++};
++
++/* Send one vendor command with the same DCS packet type as stock. */
++static int meizu_send_cmd(struct mipi_dsi_device *dsi,
++			  const struct meizu_cmd *cmd)
++{
++	struct mipi_dsi_msg msg = {
++		.channel = 0,
++		.type = cmd->type,
++		.tx_buf = cmd->data,
++		.tx_len = cmd->len,
++	};
++	int ret = dsi->host->ops->transfer(dsi->host, &msg);
++
++	if (ret < 0) {
++		dev_err(&dsi->dev, "DSI cmd 0x%02x failed: %d\n",
++			cmd->data[0], ret);
++		return ret;
++	}
++	return 0;
++}
++
++static int meizu_send_seq(struct mipi_dsi_device *dsi,
++			  const struct meizu_cmd *seq, unsigned int n)
++{
++	unsigned int i;
++	int ret;
++
++	for (i = 0; i < n; i++) {
++		ret = meizu_send_cmd(dsi, &seq[i]);
++		if (ret)
++			return ret;
++		if (seq[i].wait_ms)
++			msleep(seq[i].wait_ms);
++	}
++	return 0;
++}
++
++static int meizu_panel_prepare(struct drm_panel *panel)
++{
++	struct meizu_panel *ctx = to_meizu_panel(panel);
++	int ret;
++
++	if (ctx->prepared)
++		return 0;
++
++	/* rail order per stock panel-supply-entries 0..4 */
++	ret = regulator_enable(ctx->vddio);
++	if (ret)
++		return ret;
++	ret = regulator_enable(ctx->vdd);
++	if (ret)
++		goto err_vddio;
++	ret = regulator_enable(ctx->vddi);
++	if (ret)
++		goto err_vdd;
++	ret = regulator_enable(ctx->vci);
++	if (ret)
++		goto err_vddi;
++	msleep(1);
++	ret = regulator_enable(ctx->vddd);
++	if (ret)
++		goto err_vci;
++	usleep_range(10000, 11000);
++
++	/* stock reset-sequence: low 30ms, high 10ms before LP11 init */
++	gpiod_set_value_cansleep(ctx->reset, 1);
++	msleep(30);
++	gpiod_set_value_cansleep(ctx->reset, 0);
++	msleep(10);
++
++	ctx->prepared = true;
++	return 0;
++
++err_vci:
++	regulator_disable(ctx->vci);
++err_vddi:
++	regulator_disable(ctx->vddi);
++err_vdd:
++	regulator_disable(ctx->vdd);
++err_vddio:
++	regulator_disable(ctx->vddio);
++	return ret;
++}
++
++static int meizu_panel_unprepare(struct drm_panel *panel)
++{
++	struct meizu_panel *ctx = to_meizu_panel(panel);
++
++	if (!ctx->prepared)
++		return 0;
++
++	gpiod_set_value_cansleep(ctx->reset, 1);
++	msleep(10);
++
++	regulator_disable(ctx->vddd);
++	regulator_disable(ctx->vci);
++	regulator_disable(ctx->vddi);
++	regulator_disable(ctx->vdd);
++	regulator_disable(ctx->vddio);
++
++	ctx->prepared = false;
++	return 0;
++}
++
++static int meizu_panel_enable(struct drm_panel *panel)
++{
++	struct meizu_panel *ctx = to_meizu_panel(panel);
++	int ret;
++
++	if (ctx->enabled)
++		return 0;
++
++	ret = meizu_send_seq(ctx->dsi, on_cmds_90hz,
++			     ARRAY_SIZE(on_cmds_90hz));
++	if (ret)
++		return ret;
++
++	/* on_cmds contains DCS 0x51 with brightness=0; restore the current
++	 * backlight level so DPMS off/on does not leave the panel black.
++	 */
++	if (ctx->bl)
++		meizu_bl_update(ctx->bl);
++
++	ctx->enabled = true;
++	return 0;
++}
++
++static int meizu_panel_disable(struct drm_panel *panel)
++{
++	struct meizu_panel *ctx = to_meizu_panel(panel);
++	int ret;
++
++	if (!ctx->enabled)
++		return 0;
++
++	ret = meizu_send_seq(ctx->dsi, off_cmds, ARRAY_SIZE(off_cmds));
++
++	ctx->enabled = false;
++	return ret;
++}
++
++static const struct drm_display_mode meizu_mode_90hz = {
++	.clock = 251160,
++	.hdisplay = 1080,
++	.hsync_start = 1082,
++	.hsync_end = 1086,
++	.htotal = 1186,
++	.vdisplay = 2340,
++	.vsync_start = 2342,
++	.vsync_end = 2350,
++	.vtotal = 2353,
++	.type = DRM_MODE_TYPE_DRIVER | DRM_MODE_TYPE_PREFERRED,
++};
++
++static int meizu_panel_get_modes(struct drm_panel *panel,
++				 struct drm_connector *connector)
++{
++	struct drm_display_mode *mode;
++
++	mode = drm_mode_duplicate(connector->dev, &meizu_mode_90hz);
++	if (!mode)
++		return -ENOMEM;
++
++	drm_mode_set_name(mode);
++	drm_mode_probed_add(connector, mode);
++
++	connector->display_info.width_mm = 70;
++	connector->display_info.height_mm = 152;
++	connector->display_info.bpc = 8;
++
++	return 1;
++}
++
++static const struct drm_panel_funcs meizu_panel_funcs = {
++	.prepare = meizu_panel_prepare,
++	.unprepare = meizu_panel_unprepare,
++	.enable = meizu_panel_enable,
++	.disable = meizu_panel_disable,
++	.get_modes = meizu_panel_get_modes,
++};
++
++static int meizu_bl_update(struct backlight_device *bl)
++{
++	struct meizu_panel *ctx = bl_get_data(bl);
++	u16 level = backlight_get_brightness(bl);
++	u8 payload[2] = { (level >> 8) & 0x03, level & 0xff };
++
++	/* DCS 0x51 (WRITE_DISPLAY_BRIGHTNESS), 16-bit, max 0x3ff */
++	int ret = mipi_dsi_dcs_write(ctx->dsi, 0x51, payload, 2);
++	return ret < 0 ? ret : 0;
++}
++
++static const struct backlight_ops meizu_bl_ops = {
++	.update_status = meizu_bl_update,
++};
++
++static int meizu_panel_probe(struct mipi_dsi_device *dsi)
++{
++	struct meizu_panel *ctx;
++	struct backlight_device *bl;
++	struct backlight_properties bl_props = {
++		.type = BACKLIGHT_RAW,
++		.brightness = 102,
++		.max_brightness = 1023,
++	};
++	int ret;
++
++	ctx = devm_drm_panel_alloc(&dsi->dev, struct meizu_panel, panel,
++				   &meizu_panel_funcs, DRM_MODE_CONNECTOR_DSI);
++	if (IS_ERR(ctx))
++		return PTR_ERR(ctx);
++
++	ctx->dsi = dsi;
++	mipi_dsi_set_drvdata(dsi, ctx);
++
++	dsi->lanes = 4;
++	dsi->format = MIPI_DSI_FMT_RGB888;
++	dsi->mode_flags = MIPI_DSI_MODE_LPM |
++			  MIPI_DSI_MODE_DSC_ALL_SLICES_IN_PKT;
++
++	ctx->vddio = devm_regulator_get(&dsi->dev, "vddio");
++	if (IS_ERR(ctx->vddio))
++		return PTR_ERR(ctx->vddio);
++	ctx->vdd = devm_regulator_get(&dsi->dev, "vdd");
++	if (IS_ERR(ctx->vdd))
++		return PTR_ERR(ctx->vdd);
++	ctx->vddi = devm_regulator_get(&dsi->dev, "vddi");
++	if (IS_ERR(ctx->vddi))
++		return PTR_ERR(ctx->vddi);
++	ctx->vci = devm_regulator_get(&dsi->dev, "vci");
++	if (IS_ERR(ctx->vci))
++		return PTR_ERR(ctx->vci);
++	ctx->vddd = devm_regulator_get(&dsi->dev, "vddd");
++	if (IS_ERR(ctx->vddd))
++		return PTR_ERR(ctx->vddd);
++
++	ctx->reset = devm_gpiod_get(&dsi->dev, "reset", GPIOD_OUT_HIGH);
++	if (IS_ERR(ctx->reset)) {
++		ret = PTR_ERR(ctx->reset);
++		dev_err(&dsi->dev, "failed to get reset gpio: %d\n", ret);
++		return ret;
++	}
++
++	/* DSC 1.1: 2x (540x30) slices per packet, 8bpp/8bpc, block prediction */
++	ctx->dsc.pic_width = 1080;
++	ctx->dsc.pic_height = 2340;
++	ctx->dsc.slice_width = 540;
++	ctx->dsc.slice_height = 30;
++	ctx->dsc.slice_count = 2;
++	ctx->dsc.bits_per_pixel = 8 << 4;
++	ctx->dsc.bits_per_component = 8;
++	ctx->dsc.block_pred_enable = true;
++	dsi->dsc = &ctx->dsc;
++
++	bl = devm_backlight_device_register(&dsi->dev, "meizu-m2091-backlight",
++					    &dsi->dev, ctx, &meizu_bl_ops,
++					    &bl_props);
++	if (IS_ERR(bl)) {
++		ret = PTR_ERR(bl);
++		dev_err(&dsi->dev, "failed to register backlight: %d\n", ret);
++		return ret;
++	}
++	ctx->bl = bl;
++
++	drm_panel_add(&ctx->panel);
++
++	ret = mipi_dsi_attach(dsi);
++	if (ret) {
++		drm_panel_remove(&ctx->panel);
++		dev_err(&dsi->dev, "failed to attach to dsi host: %d\n", ret);
++		return ret;
++	}
++
++	return 0;
++}
++
++static void meizu_panel_remove(struct mipi_dsi_device *dsi)
++{
++	struct meizu_panel *ctx = mipi_dsi_get_drvdata(dsi);
++
++	mipi_dsi_detach(dsi);
++	drm_panel_remove(&ctx->panel);
++}
++
++static const struct of_device_id meizu_panel_of_match[] = {
++	{ .compatible = "meizu,m2091-amoled" },
++	{ }
++};
++MODULE_DEVICE_TABLE(of, meizu_panel_of_match);
++
++static struct mipi_dsi_driver meizu_panel_driver = {
++	.driver = {
++		.name = "panel-meizu-m2091",
++		.of_match_table = meizu_panel_of_match,
++	},
++	.probe = meizu_panel_probe,
++	.remove = meizu_panel_remove,
++};
++module_mipi_dsi_driver(meizu_panel_driver);
++
++MODULE_AUTHOR("Doubao <ai@doubao.com>");
++MODULE_DESCRIPTION("Meizu 17 Pro (m2091) AMOLED DSI panel driver (DSC cmd mode)");
++MODULE_LICENSE("GPL");
+diff --git a/drivers/input/rmi4/rmi_i2c.c b/drivers/input/rmi4/rmi_i2c.c
+index e11d0acb9..99a15bd1b 100644
+--- a/drivers/input/rmi4/rmi_i2c.c
++++ b/drivers/input/rmi4/rmi_i2c.c
+@@ -5,6 +5,7 @@
+  */
+ 
+ #include <linux/i2c.h>
++#include <linux/gpio/consumer.h>
+ #include <linux/rmi.h>
+ #include <linux/of.h>
+ #include <linux/delay.h>
+@@ -40,6 +41,8 @@ struct rmi_i2c_xport {
+ 
+ 	struct regulator_bulk_data supplies[2];
+ 	u32 startup_delay;
++	u32 reset_delay;
++	struct gpio_desc *reset_gpio;
+ };
+ 
+ #define RMI_PAGE_SELECT_REGISTER 0xff
+@@ -251,6 +254,33 @@ static int rmi_i2c_probe(struct i2c_client *client)
+ 
+ 	msleep(rmi_i2c->startup_delay);
+ 
++	/*
++	 * Mainline rmi4 never drives reset-gpios even though the binding
++	 * documents it.  Pulse the optional hard-reset line (assert for 10ms,
++	 * then release and wait syna,reset-delay-ms) so the sensor leaves POR
++	 * in a known state before the first I2C transfer.
++	 */
++	rmi_i2c->reset_gpio = devm_gpiod_get_optional(&client->dev, "reset",
++						      GPIOD_OUT_LOW);
++	if (IS_ERR(rmi_i2c->reset_gpio))
++		return dev_err_probe(&client->dev, PTR_ERR(rmi_i2c->reset_gpio),
++				     "failed to get reset gpio\n");
++
++	of_property_read_u32(client->dev.of_node, "syna,reset-delay-ms",
++			     &rmi_i2c->reset_delay);
++	if (!rmi_i2c->reset_delay)
++		rmi_i2c->reset_delay = 100;
++
++	if (rmi_i2c->reset_gpio) {
++		/* reset-gpios is GPIO_ACTIVE_LOW: assert for 10ms, release,
++		 * then wait reset-delay-ms (vendor reset-on-state=0).
++		 */
++		gpiod_set_value_cansleep(rmi_i2c->reset_gpio, 1);
++		msleep(10);
++		gpiod_set_value_cansleep(rmi_i2c->reset_gpio, 0);
++		msleep(rmi_i2c->reset_delay);
++	}
++
+ 	rmi_i2c->client = client;
+ 	mutex_init(&rmi_i2c->page_mutex);
+ 
+diff --git a/drivers/power/supply/Kconfig b/drivers/power/supply/Kconfig
+index b89ef40df..83e529887 100644
+--- a/drivers/power/supply/Kconfig
++++ b/drivers/power/supply/Kconfig
+@@ -217,6 +217,22 @@ config BATTERY_QCOM_BATTMGR
+ 	  which is used on modern Qualcomm platforms to provide battery and
+ 	  power supply information.
+ 
++config BATTERY_QCOM_FG_GEN4
++	tristate "Qualcomm FG gen4 fuel gauge (PM8150B)"
++	depends on REGMAP_SPMI
++	help
++	  Minimal driver for the Qualcomm PM8150B FG gen4 fuel gauge (used on
++	  SM8250 boards such as the Meizu 17 Pro). Reads monotonic SOC, battery
++	  voltage, current and temperature from the live registers.
++
++config CHARGER_QCOM_SMB5
++	tristate "Qualcomm PM8150B SMB5 charger"
++	depends on REGMAP_SPMI
++	help
++	  Minimal driver for the Qualcomm PM8150B SMB5 charger (used on SM8250
++	  boards such as the Meizu 17 Pro). Exposes USB presence and the
++	  charge_behaviour attribute used for soft bypass charging.
++
+ config BATTERY_OLPC
+ 	tristate "One Laptop Per Child battery"
+ 	depends on OLPC_EC
+diff --git a/drivers/power/supply/Makefile b/drivers/power/supply/Makefile
+index f3c0d1006..ba7a8a090 100644
+--- a/drivers/power/supply/Makefile
++++ b/drivers/power/supply/Makefile
+@@ -38,6 +38,8 @@ obj-$(CONFIG_BATTERY_LEGO_EV3)	+= lego_ev3_battery.o
+ obj-$(CONFIG_BATTERY_LENOVO_YOGA_C630) += lenovo_yoga_c630_battery.o
+ obj-$(CONFIG_BATTERY_PMU)	+= pmu_battery.o
+ obj-$(CONFIG_BATTERY_QCOM_BATTMGR)	+= qcom_battmgr.o
++obj-$(CONFIG_BATTERY_QCOM_FG_GEN4)	+= qcom_fg_gen4.o
++obj-$(CONFIG_CHARGER_QCOM_SMB5)	+= qcom_smb5.o
+ obj-$(CONFIG_BATTERY_OLPC)	+= olpc_battery.o
+ obj-$(CONFIG_BATTERY_SAMSUNG_SDI)	+= samsung-sdi-battery.o
+ obj-$(CONFIG_BATTERY_S2MU005)	+= s2mu005-battery.o
+diff --git a/drivers/power/supply/qcom_fg_gen4.c b/drivers/power/supply/qcom_fg_gen4.c
+new file mode 100644
+index 000000000..3c5106d2b
+--- /dev/null
++++ b/drivers/power/supply/qcom_fg_gen4.c
+@@ -0,0 +1,377 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * Minimal Qualcomm FG gen4 (PM8150B) fuel gauge driver for Meizu 17 Pro.
++ *
++ * The mainline kernel has no qpnp-fg-gen4 driver.  This driver only reads the
++ * live hardware registers (monotonic SOC, battery voltage/current, battery
++ * temperature) without touching the SRAM battery profile.  The battery
++ * profile loaded by the bootloader / previous OS is used as-is; accuracy in
++ * the low-SOC region may be slightly off, but it is enough for a usable
++ * capacity / voltage / current readout.
++ */
++
++#include <linux/delay.h>
++#include <linux/module.h>
++#include <linux/of.h>
++#include <linux/platform_device.h>
++#include <linux/power_supply.h>
++#include <linux/regmap.h>
++#include <linux/workqueue.h>
++
++#define FG_ALG_STS		0x4006
++#define FG_MONOTONIC_SOC	0x4009
++#define FG_MONOTONIC_SOC_CP	0x400A
++#define FG_INT_RT_STS		0x4010
++#define FG_SOC_READY_BIT	BIT(1)
++#define FG_MSOC_EMPTY_BIT	BIT(5)
++#define FG_EN_CTL		0x4046
++#define FG_ALGORITHM_EN_BIT	BIT(7)
++#define FG_RESTART		0x4048
++#define FG_RESTART_GO_BIT	BIT(0)
++
++#define FG_BATT_TEMP_LSB	0x4150
++#define FG_BATT_TEMP_MSB	0x4151
++#define FG_VBATT_LSB		0x41A0
++#define FG_VBATT_MSB		0x41A1
++#define FG_IBATT_LSB		0x41A2
++#define FG_IBATT_MSB		0x41A3
++#define FG_VBATT_LSB_CP		0x41A6
++#define FG_VBATT_MSB_CP		0x41A7
++#define FG_IBATT_LSB_CP		0x41A8
++#define FG_IBATT_MSB_CP		0x41A9
++#define FG_RRADC_TEMP_LSB	0x4288
++#define FG_RRADC_TEMP_MSB	0x4289
++
++#define FG_VOLT_NUMR		122070
++#define FG_VOLT_DENR		1000
++#define FG_CURR_NUMR		488281
++#define FG_CURR_DENR		1000
++#define FG_SOC_READY_TIMEOUT_MS	1000
++
++struct fg_chip {
++	struct device *dev;
++	struct regmap *regmap;
++	u32 base;
++	struct power_supply *psy;
++	struct delayed_work update_work;
++};
++
++static int fg_read_byte(struct fg_chip *fg, u32 off, u8 *val)
++{
++	unsigned int v;
++	int rc;
++
++	rc = regmap_read(fg->regmap, off, &v);
++	if (rc)
++		return rc;
++	*val = v & 0xff;
++	return 0;
++}
++
++static int fg_write_bits(struct fg_chip *fg, u32 off, u8 mask, u8 val)
++{
++	return regmap_update_bits(fg->regmap, off, mask, val);
++}
++
++/* Read a 16-bit little-endian value, retrying until the _CP shadow matches. */
++static int fg_read_checked(struct fg_chip *fg, u32 off, u32 off_cp, u16 *val)
++{
++	int i, rc;
++	u8 lo, hi, clo, chi;
++
++	for (i = 0; i < 5; i++) {
++		rc = fg_read_byte(fg, off, &lo);
++		if (rc)
++			return rc;
++		rc = fg_read_byte(fg, off + 1, &hi);
++		if (rc)
++			return rc;
++		rc = fg_read_byte(fg, off_cp, &clo);
++		if (rc)
++			return rc;
++		rc = fg_read_byte(fg, off_cp + 1, &chi);
++		if (rc)
++			return rc;
++		if (lo == clo && hi == chi) {
++			*val = lo | (hi << 8);
++			return 0;
++		}
++	}
++	return -EAGAIN;
++}
++
++static int fg_read_soc_raw(struct fg_chip *fg, u8 *raw)
++{
++	int i, rc;
++	u8 a, b;
++
++	for (i = 0; i < 5; i++) {
++		rc = fg_read_byte(fg, FG_MONOTONIC_SOC, &a);
++		if (rc)
++			return rc;
++		rc = fg_read_byte(fg, FG_MONOTONIC_SOC_CP, &b);
++		if (rc)
++			return rc;
++		if (a == b) {
++			*raw = a;
++			return 0;
++		}
++	}
++	return -EAGAIN;
++}
++
++static int fg_get_capacity(struct fg_chip *fg, int *val)
++{
++	u8 raw;
++	int rc;
++
++	rc = fg_read_soc_raw(fg, &raw);
++	if (rc)
++		return rc;
++	*val = DIV_ROUND_CLOSEST(raw * 100, 255);
++	*val = clamp(*val, 0, 100);
++	return 0;
++}
++
++static int fg_get_voltage(struct fg_chip *fg, int *val)
++{
++	u16 raw;
++	int rc;
++
++	rc = fg_read_checked(fg, FG_VBATT_LSB, FG_VBATT_LSB_CP, &raw);
++	if (rc)
++		return rc;
++	*val = div_u64((u64)raw * FG_VOLT_NUMR, FG_VOLT_DENR);
++	return 0;
++}
++
++static int fg_get_current(struct fg_chip *fg, int *val)
++{
++	u16 raw;
++	int rc, s;
++
++	rc = fg_read_checked(fg, FG_IBATT_LSB, FG_IBATT_LSB_CP, &raw);
++	if (rc)
++		return rc;
++	s = sign_extend32(raw, 15);
++	*val = div_s64((s64)s * FG_CURR_NUMR, FG_CURR_DENR);
++	return 0;
++}
++
++static int fg_get_temp(struct fg_chip *fg, int *val)
++{
++	u8 lo, hi;
++	int rc;
++	u16 raw;
++
++	rc = fg_read_byte(fg, FG_BATT_TEMP_LSB, &lo);
++	if (rc)
++		return rc;
++	rc = fg_read_byte(fg, FG_BATT_TEMP_MSB, &hi);
++	if (rc)
++		return rc;
++
++	raw = lo | ((hi & 0x7) << 8);
++	/* 11-bit signed value, 0.25 degC per LSB; report deci-degC. */
++	*val = sign_extend32(raw, 10) * 25 / 10;
++	return 0;
++}
++
++static int fg_get_status(struct fg_chip *fg, int *val)
++{
++	int rc, cur;
++
++	rc = fg_get_current(fg, &cur);
++	if (rc)
++		return rc;
++	if (cur > 30000)
++		*val = POWER_SUPPLY_STATUS_CHARGING;
++	else if (cur < -30000)
++		*val = POWER_SUPPLY_STATUS_DISCHARGING;
++	else
++		*val = POWER_SUPPLY_STATUS_NOT_CHARGING;
++	return 0;
++}
++
++static int fg_get_property(struct power_supply *psy,
++			   enum power_supply_property psp,
++			   union power_supply_propval *val)
++{
++	struct fg_chip *fg = power_supply_get_drvdata(psy);
++
++	switch (psp) {
++	case POWER_SUPPLY_PROP_PRESENT:
++		val->intval = 1;
++		return 0;
++	case POWER_SUPPLY_PROP_STATUS:
++		return fg_get_status(fg, &val->intval);
++	case POWER_SUPPLY_PROP_CAPACITY:
++		return fg_get_capacity(fg, &val->intval);
++	case POWER_SUPPLY_PROP_VOLTAGE_NOW:
++		return fg_get_voltage(fg, &val->intval);
++	case POWER_SUPPLY_PROP_CURRENT_NOW:
++		return fg_get_current(fg, &val->intval);
++	case POWER_SUPPLY_PROP_TEMP:
++		return fg_get_temp(fg, &val->intval);
++	case POWER_SUPPLY_PROP_TECHNOLOGY:
++		val->intval = POWER_SUPPLY_TECHNOLOGY_LIPO;
++		return 0;
++	case POWER_SUPPLY_PROP_HEALTH:
++		val->intval = POWER_SUPPLY_HEALTH_GOOD;
++		return 0;
++	default:
++		return -EINVAL;
++	}
++}
++
++static const enum power_supply_property fg_props[] = {
++	POWER_SUPPLY_PROP_PRESENT,
++	POWER_SUPPLY_PROP_STATUS,
++	POWER_SUPPLY_PROP_CAPACITY,
++	POWER_SUPPLY_PROP_VOLTAGE_NOW,
++	POWER_SUPPLY_PROP_CURRENT_NOW,
++	POWER_SUPPLY_PROP_TEMP,
++	POWER_SUPPLY_PROP_TECHNOLOGY,
++	POWER_SUPPLY_PROP_HEALTH,
++};
++
++static const struct power_supply_desc fg_desc = {
++	.name		= "battery",
++	.type		= POWER_SUPPLY_TYPE_BATTERY,
++	.properties	= fg_props,
++	.num_properties	= ARRAY_SIZE(fg_props),
++	.get_property	= fg_get_property,
++};
++
++static void fg_update_work(struct work_struct *work)
++{
++	struct fg_chip *fg = container_of(to_delayed_work(work),
++					  struct fg_chip, update_work);
++
++	power_supply_changed(fg->psy);
++	schedule_delayed_work(&fg->update_work, msecs_to_jiffies(10000));
++}
++
++static int fg_wait_soc_ready(struct fg_chip *fg, int timeout_ms)
++{
++	unsigned long deadline = jiffies + msecs_to_jiffies(timeout_ms);
++	u8 sts;
++	int rc;
++
++	do {
++		rc = fg_read_byte(fg, FG_INT_RT_STS, &sts);
++		if (rc)
++			return rc;
++		if (sts & FG_SOC_READY_BIT)
++			return 0;
++		msleep(20);
++	} while (time_before(jiffies, deadline));
++
++	return -ETIMEDOUT;
++}
++
++static int fg_probe(struct platform_device *pdev)
++{
++	struct power_supply_config cfg = {};
++	struct fg_chip *fg;
++	u8 en, sts, alg, soc;
++	u16 vb, ib;
++	u8 tlo, thi, rlo, rhi;
++	int rc;
++
++	fg = devm_kzalloc(&pdev->dev, sizeof(*fg), GFP_KERNEL);
++	if (!fg)
++		return -ENOMEM;
++	fg->dev = &pdev->dev;
++
++	fg->regmap = dev_get_regmap(pdev->dev.parent, NULL);
++	if (!fg->regmap)
++		return dev_err_probe(fg->dev, -ENODEV,
++				     "failed to locate parent PMIC regmap\n");
++
++	rc = device_property_read_u32(fg->dev, "reg", &fg->base);
++	if (rc)
++		return dev_err_probe(fg->dev, rc, "missing reg base\n");
++
++	/* Enable the FG algorithm if it is not running already. */
++	rc = fg_read_byte(fg, FG_EN_CTL, &en);
++	if (rc)
++		return dev_err_probe(fg->dev, rc, "cannot read FG_EN_CTL\n");
++
++	if (!(en & FG_ALGORITHM_EN_BIT)) {
++		rc = fg_write_bits(fg, FG_EN_CTL, FG_ALGORITHM_EN_BIT,
++				   FG_ALGORITHM_EN_BIT);
++		if (rc)
++			return dev_err_probe(fg->dev, rc,
++					     "cannot enable FG algorithm\n");
++	}
++
++	rc = fg_read_byte(fg, FG_INT_RT_STS, &sts);
++	if (rc)
++		return dev_err_probe(fg->dev, rc, "cannot read FG_INT_RT_STS\n");
++
++	if (!(sts & FG_SOC_READY_BIT)) {
++		rc = fg_write_bits(fg, FG_RESTART, FG_RESTART_GO_BIT,
++				   FG_RESTART_GO_BIT);
++		if (rc)
++			return dev_err_probe(fg->dev, rc,
++					     "cannot restart FG algorithm\n");
++		rc = fg_wait_soc_ready(fg, FG_SOC_READY_TIMEOUT_MS);
++		fg_write_bits(fg, FG_RESTART, FG_RESTART_GO_BIT, 0);
++		if (rc)
++			dev_warn(fg->dev, "FG SOC_READY timed out\n");
++	}
++
++	cfg.drv_data = fg;
++	cfg.fwnode = dev_fwnode(fg->dev);
++
++	fg->psy = devm_power_supply_register(fg->dev, &fg_desc, &cfg);
++	if (IS_ERR(fg->psy))
++		return dev_err_probe(fg->dev, PTR_ERR(fg->psy),
++				     "failed to register battery power supply\n");
++
++	platform_set_drvdata(pdev, fg);
++
++	/* Debug dump of the raw register state. */
++	fg_read_byte(fg, FG_ALG_STS, &alg);
++	fg_read_soc_raw(fg, &soc);
++	fg_read_checked(fg, FG_VBATT_LSB, FG_VBATT_LSB_CP, &vb);
++	fg_read_checked(fg, FG_IBATT_LSB, FG_IBATT_LSB_CP, &ib);
++	fg_read_byte(fg, FG_BATT_TEMP_LSB, &tlo);
++	fg_read_byte(fg, FG_BATT_TEMP_MSB, &thi);
++	fg_read_byte(fg, FG_RRADC_TEMP_LSB, &rlo);
++	fg_read_byte(fg, FG_RRADC_TEMP_MSB, &rhi);
++	dev_info(fg->dev,
++		 "FG gen4 probed: base=0x%x en=0x%02x sts=0x%02x alg=0x%02x soc=0x%02x vbat=0x%04x ibat=0x%04x temp=0x%02x/0x%02x rradc=0x%02x/0x%02x\n",
++		 fg->base, en, sts, alg, soc, vb, ib, tlo, thi, rlo, rhi);
++
++	INIT_DELAYED_WORK(&fg->update_work, fg_update_work);
++	schedule_delayed_work(&fg->update_work, msecs_to_jiffies(10000));
++	return 0;
++}
++
++static void fg_remove(struct platform_device *pdev)
++{
++	struct fg_chip *fg = platform_get_drvdata(pdev);
++
++	cancel_delayed_work_sync(&fg->update_work);
++}
++
++static const struct of_device_id fg_match_table[] = {
++	{ .compatible = "qcom,fg-gen4" },
++	{ }
++};
++MODULE_DEVICE_TABLE(of, fg_match_table);
++
++static struct platform_driver fg_driver = {
++	.probe = fg_probe,
++	.remove = fg_remove,
++	.driver = {
++		.name = "qcom-fg-gen4",
++		.of_match_table = fg_match_table,
++	},
++};
++module_platform_driver(fg_driver);
++
++MODULE_DESCRIPTION("Minimal Qualcomm FG gen4 fuel gauge driver");
++MODULE_LICENSE("GPL");
+\ No newline at end of file
+diff --git a/drivers/power/supply/qcom_smb5.c b/drivers/power/supply/qcom_smb5.c
+new file mode 100644
+index 000000000..78bce0a4b
+--- /dev/null
++++ b/drivers/power/supply/qcom_smb5.c
+@@ -0,0 +1,312 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * Minimal Qualcomm PM8150B SMB5 charger driver for the Meizu 17 Pro (m2091).
++ *
++ * The mainline kernel has no SMB5 driver.  This small driver exposes just
++ * enough of the charger to make USB presence visible and to implement the
++ * "soft bypass" charging mode used by the vendor's bypass-charging feature:
++ *
++ *   - "auto"           : normal charging (CHARGING_ENABLE_CMD = 1)
++ *   - "inhibit-charge" : charging disabled (CHARGING_ENABLE_CMD = 0) while the
++ *                        USB input stays active with a fixed ICL override, so
++ *                        the system runs directly off VBUS without charging
++ *                        the battery.
++ *
++ * SMB5 has no hardware bypass FET; "inhibit-charge" is the closest match.
++ * Register offsets are taken from the downstream smb5-reg.h.
++ */
++
++#include <linux/bitops.h>
++#include <linux/iio/consumer.h>
++#include <linux/module.h>
++#include <linux/of.h>
++#include <linux/platform_device.h>
++#include <linux/power_supply.h>
++#include <linux/regmap.h>
++
++#define SMB5_CHGR_STATUS1		0x1006
++#define SMB5_CHGR_STATUS_MASK		GENMASK(2, 0)
++#define SMB5_CHARGING_ENABLE_CMD	0x1042
++#define SMB5_CHARGING_ENABLE_BIT	BIT(0)
++
++#define SMB5_USBIN_INT_RT_STS		0x1310
++#define SMB5_USBIN_PLUGIN_BIT		BIT(4)
++#define SMB5_USBIN_CMD_IL		0x1340
++#define SMB5_USBIN_SUSPEND_BIT		BIT(0)
++#define SMB5_CMD_ICL_OVERRIDE		0x1342
++#define SMB5_ICL_OVERRIDE_BIT		BIT(0)
++#define SMB5_USBIN_ICL_OPTIONS		0x1366
++#define SMB5_USBIN_MODE_CHG_BIT		BIT(0)
++#define SMB5_USBIN_CURRENT_LIMIT	0x1370
++
++/* Charger status enumeration (BATTERY_CHARGER_STATUS_1[2:0]) */
++#define SMB5_CHG_INHIBIT		0
++#define SMB5_CHG_TRICKLE		1
++#define SMB5_CHG_PRE			2
++#define SMB5_CHG_FULLON			3
++#define SMB5_CHG_TAPER			4
++#define SMB5_CHG_TERMINATE		5
++#define SMB5_CHG_PAUSE			6
++#define SMB5_CHG_DISABLE		7
++
++#define SMB5_ICL_STEP_UA		50000
++#define SMB5_ICL_MAX_STEPS		60	/* 3A on PM8150B */
++
++struct smb5_chip {
++	struct device *dev;
++	struct regmap *regmap;
++	u32 base;
++	struct power_supply *psy;
++	struct iio_channel *usbin_v;
++	struct iio_channel *usbin_i;
++	int bypass_icl_ua;
++};
++
++static int smb5_set_bypass(struct smb5_chip *c, bool on)
++{
++	int icl_raw, rc;
++
++	if (!on) {
++		/* Re-enable charging. */
++		return regmap_update_bits(c->regmap,
++					  SMB5_CHARGING_ENABLE_CMD,
++					  SMB5_CHARGING_ENABLE_BIT,
++					  SMB5_CHARGING_ENABLE_BIT);
++	}
++
++	/* 1. Stop charging (CHARGING_ENABLE_CMD bit0 = 0). */
++	rc = regmap_update_bits(c->regmap,
++				SMB5_CHARGING_ENABLE_CMD,
++				SMB5_CHARGING_ENABLE_BIT, 0);
++	if (rc)
++		return rc;
++
++	/* 2. Make sure the USB input is not suspended. */
++	rc = regmap_update_bits(c->regmap, SMB5_USBIN_CMD_IL,
++				SMB5_USBIN_SUSPEND_BIT, 0);
++	if (rc)
++		return rc;
++
++	/* 3. Force a fixed input current limit so the system wins over the
++	 *    battery (otherwise the charger may collapse VBUS).
++	 */
++	icl_raw = clamp(c->bypass_icl_ua / SMB5_ICL_STEP_UA, 0,
++			SMB5_ICL_MAX_STEPS);
++	rc = regmap_write(c->regmap, SMB5_USBIN_CURRENT_LIMIT,
++			  icl_raw);
++	if (rc)
++		return rc;
++
++	rc = regmap_update_bits(c->regmap, SMB5_USBIN_ICL_OPTIONS,
++				SMB5_USBIN_MODE_CHG_BIT, 0);
++	if (rc)
++		return rc;
++
++	return regmap_update_bits(c->regmap, SMB5_CMD_ICL_OVERRIDE,
++				  SMB5_ICL_OVERRIDE_BIT, SMB5_ICL_OVERRIDE_BIT);
++}
++
++static int smb5_get_online(struct smb5_chip *c, int *online)
++{
++	unsigned int v;
++	int rc;
++
++	rc = regmap_read(c->regmap, SMB5_USBIN_INT_RT_STS, &v);
++	if (rc)
++		return rc;
++	*online = !!(v & SMB5_USBIN_PLUGIN_BIT);
++	return 0;
++}
++
++static int smb5_get_property(struct power_supply *psy,
++			     enum power_supply_property psp,
++			     union power_supply_propval *val)
++{
++	struct smb5_chip *c = power_supply_get_drvdata(psy);
++	unsigned int v;
++	int rc, online;
++
++	switch (psp) {
++	case POWER_SUPPLY_PROP_ONLINE:
++		rc = smb5_get_online(c, &online);
++		if (rc)
++			return rc;
++		val->intval = online;
++		return 0;
++	case POWER_SUPPLY_PROP_STATUS:
++		rc = smb5_get_online(c, &online);
++		if (rc)
++			return rc;
++		if (!online) {
++			val->intval = POWER_SUPPLY_STATUS_DISCHARGING;
++			return 0;
++		}
++		rc = regmap_read(c->regmap, SMB5_CHGR_STATUS1, &v);
++		if (rc)
++			return rc;
++		switch (v & SMB5_CHGR_STATUS_MASK) {
++		case SMB5_CHG_TRICKLE:
++		case SMB5_CHG_PRE:
++		case SMB5_CHG_FULLON:
++		case SMB5_CHG_TAPER:
++			val->intval = POWER_SUPPLY_STATUS_CHARGING;
++			break;
++		case SMB5_CHG_TERMINATE:
++			val->intval = POWER_SUPPLY_STATUS_FULL;
++			break;
++		default:
++			val->intval = POWER_SUPPLY_STATUS_NOT_CHARGING;
++			break;
++		}
++		return 0;
++	case POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR:
++		rc = regmap_read(c->regmap, SMB5_CHARGING_ENABLE_CMD,
++				 &v);
++		if (rc)
++			return rc;
++		val->intval = (v & SMB5_CHARGING_ENABLE_BIT) ?
++			POWER_SUPPLY_CHARGE_BEHAVIOUR_AUTO :
++			POWER_SUPPLY_CHARGE_BEHAVIOUR_INHIBIT_CHARGE;
++		return 0;
++	case POWER_SUPPLY_PROP_CURRENT_MAX:
++		rc = regmap_read(c->regmap, SMB5_USBIN_CURRENT_LIMIT,
++				 &v);
++		if (rc)
++			return rc;
++		val->intval = v * SMB5_ICL_STEP_UA;
++		return 0;
++	case POWER_SUPPLY_PROP_VOLTAGE_NOW:
++		if (IS_ERR_OR_NULL(c->usbin_v)) {
++			val->intval = 0;
++			return 0;
++		}
++		return iio_read_channel_processed(c->usbin_v, &val->intval);
++	default:
++		return -EINVAL;
++	}
++}
++
++static int smb5_set_property(struct power_supply *psy,
++			     enum power_supply_property psp,
++			     const union power_supply_propval *val)
++{
++	struct smb5_chip *c = power_supply_get_drvdata(psy);
++
++	switch (psp) {
++	case POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR:
++		switch (val->intval) {
++		case POWER_SUPPLY_CHARGE_BEHAVIOUR_AUTO:
++			return smb5_set_bypass(c, false);
++		case POWER_SUPPLY_CHARGE_BEHAVIOUR_INHIBIT_CHARGE:
++			return smb5_set_bypass(c, true);
++		default:
++			return -EINVAL;
++		}
++	case POWER_SUPPLY_PROP_CURRENT_MAX: {
++		int raw = clamp(val->intval / SMB5_ICL_STEP_UA, 0,
++				SMB5_ICL_MAX_STEPS);
++
++		return regmap_write(c->regmap,
++				    SMB5_USBIN_CURRENT_LIMIT, raw);
++	}
++	default:
++		return -EINVAL;
++	}
++}
++
++static int smb5_property_is_writeable(struct power_supply *psy,
++				      enum power_supply_property psp)
++{
++	switch (psp) {
++	case POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR:
++	case POWER_SUPPLY_PROP_CURRENT_MAX:
++		return 1;
++	default:
++		return 0;
++	}
++}
++
++static const enum power_supply_property smb5_props[] = {
++	POWER_SUPPLY_PROP_ONLINE,
++	POWER_SUPPLY_PROP_STATUS,
++	POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR,
++	POWER_SUPPLY_PROP_CURRENT_MAX,
++	POWER_SUPPLY_PROP_VOLTAGE_NOW,
++};
++
++static const struct power_supply_desc smb5_desc = {
++	.name			= "smb5",
++	.type			= POWER_SUPPLY_TYPE_USB,
++	.properties		= smb5_props,
++	.num_properties		= ARRAY_SIZE(smb5_props),
++	.get_property		= smb5_get_property,
++	.set_property		= smb5_set_property,
++	.property_is_writeable	= smb5_property_is_writeable,
++	.charge_behaviours	= BIT(POWER_SUPPLY_CHARGE_BEHAVIOUR_AUTO) |
++				  BIT(POWER_SUPPLY_CHARGE_BEHAVIOUR_INHIBIT_CHARGE),
++};
++
++static int smb5_probe(struct platform_device *pdev)
++{
++	struct power_supply_config cfg = {};
++	struct smb5_chip *c;
++	int rc;
++
++	c = devm_kzalloc(&pdev->dev, sizeof(*c), GFP_KERNEL);
++	if (!c)
++		return -ENOMEM;
++	c->dev = &pdev->dev;
++
++	c->regmap = dev_get_regmap(pdev->dev.parent, NULL);
++	if (!c->regmap)
++		return dev_err_probe(c->dev, -ENODEV,
++				     "failed to locate parent PMIC regmap\n");
++
++	rc = device_property_read_u32(c->dev, "reg", &c->base);
++	if (rc)
++		return dev_err_probe(c->dev, rc, "missing reg base\n");
++
++	c->usbin_v = devm_iio_channel_get(c->dev, "usbin_v");
++	if (IS_ERR(c->usbin_v)) {
++		dev_warn(c->dev, "no usbin_v IIO channel: %ld\n",
++			 PTR_ERR(c->usbin_v));
++		c->usbin_v = NULL;
++	}
++	c->usbin_i = devm_iio_channel_get(c->dev, "usbin_i");
++	if (IS_ERR(c->usbin_i))
++		c->usbin_i = NULL;
++
++	c->bypass_icl_ua = 2000000;
++
++
++	cfg.drv_data = c;
++	cfg.fwnode = dev_fwnode(c->dev);
++
++	c->psy = devm_power_supply_register(c->dev, &smb5_desc, &cfg);
++	if (IS_ERR(c->psy))
++		return dev_err_probe(c->dev, PTR_ERR(c->psy),
++				     "failed to register smb5 power supply\n");
++
++	platform_set_drvdata(pdev, c);
++	dev_info(c->dev, "PM8150B SMB5 charger probed (base 0x%x)\n", c->base);
++	return 0;
++}
++
++static const struct of_device_id smb5_match_table[] = {
++	{ .compatible = "qcom,pm8150b-smb5" },
++	{ }
++};
++MODULE_DEVICE_TABLE(of, smb5_match_table);
++
++static struct platform_driver smb5_driver = {
++	.probe = smb5_probe,
++	.driver = {
++		.name = "qcom-pm8150b-smb5",
++		.of_match_table = smb5_match_table,
++	},
++};
++module_platform_driver(smb5_driver);
++
++MODULE_DESCRIPTION("Minimal Qualcomm PM8150B SMB5 charger driver");
++MODULE_LICENSE("GPL");
++MODULE_IMPORT_NS("IIO_CONSUMER");
+\ No newline at end of file

@@ -69,6 +69,11 @@ fi
 if ! grep -q "m2091 experiment A" drivers/gpu/drm/msm/adreno/a6xx_gpu.c; then
     patch -p1 < "$REPO_DIR/patches/0003-a6xx-skip-secvid-trust-cntl.patch"
 fi
+# Touch (Synaptics S3706B via rmi4 + GPI DMA), Meizu m2091 DSI panel driver,
+# and PM8150B FG gen4 / SMB5 charger (bypass charging) drivers.
+if [ ! -f drivers/gpu/drm/panel/panel-meizu-m2091.c ]; then
+    patch -p1 < "$REPO_DIR/patches/0004-m2091-touch-panel-power-bringup.patch"
+fi
 if ! grep -q "$DTB_NAME" arch/arm64/boot/dts/qcom/Makefile; then
     # shellcheck disable=SC2016  # literal Makefile variable
     printf 'dtb-$(CONFIG_ARCH_QCOM) += %s\n' "$DTB_NAME" >> arch/arm64/boot/dts/qcom/Makefile

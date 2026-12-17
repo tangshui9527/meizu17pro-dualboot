@@ -14,3 +14,7 @@ linux/
 .DS_Store
 # Local user downloads (TWRP rar etc.)
 downloads/
+
+# Local kernel build tree with full git history
+linux-screen/
+*.dtb

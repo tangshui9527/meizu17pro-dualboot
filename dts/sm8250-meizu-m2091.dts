@@ -240,6 +240,43 @@
 	status = "okay";
 };
 
+/*
+ * QCA6390 Bluetooth over QUPv3 SE6 (UART6 @ 0x998000, TLMM GPIO16-19).
+ * WLAN stays on PCIe0; BT shares the qca6390_pmu power tree.
+ */
+&qupv3_id_0 {
+	status = "okay";
+};
+
+&uart6 {
+	status = "okay";
+
+	bluetooth {
+		compatible = "qcom,qca6390-bt";
+
+		/*
+		 * QCA6390 NVM reports the placeholder 00:00:00:00:5A:AD address,
+		 * so btqca sets HCI_QUIRK_USE_BDADDR_PROPERTY and requires this
+		 * property; otherwise hci0 stays unconfigured.
+		 * Locally-administered address derived from wlan0 (90:f0:52:a9:5e:af);
+		 * DTS stores the 6 bytes in little-endian order (last octet first).
+		 */
+		local-bd-address = [af 5e a9 52 f0 92];
+
+		vddrfacmn-supply = <&vreg_pmu_rfa_cmn>;
+		vddaon-supply = <&vreg_pmu_aon_0p59>;
+		vddbtcmx-supply = <&vreg_pmu_btcmx_0p85>;
+		vddrfa0p8-supply = <&vreg_pmu_rfa_0p8>;
+		vddrfa1p2-supply = <&vreg_pmu_rfa_1p2>;
+		vddrfa1p7-supply = <&vreg_pmu_rfa_1p7>;
+	};
+};
+
+/* Qualcomm Venus/Iris video accelerator (VPU) for hardware video decode/encode. */
+&venus {
+	status = "okay";
+};
+
 /* UFS 3.1 storage: required for by-name resolution and /vendor/custom. */
 &ufs_mem_hc {
 	status = "okay";
@@ -351,6 +388,20 @@
 		vin-supply = <&vph_pwr>;
 	};
 
+	/*
+	 * PM8150A LDO1 (1.8V) — touch vio-supply.  Mainline has no pm8150a
+	 * regulator driver; the bootloader leaves this rail on, so model it
+	 * as a fixed always-on regulator placeholder (same as the panel rails).
+	 */
+	vreg_l1_pm8150a_1p8: regulator-pm8150a-l1 {
+		compatible = "regulator-fixed";
+		regulator-name = "vreg_l1_pm8150a_1p8";
+		regulator-min-microvolt = <1800000>;
+		regulator-max-microvolt = <1800000>;
+		regulator-always-on;
+		regulator-boot-on;
+	};
+
 	qca6390_pmu: qca6390-pmu {
 		compatible = "qcom,qca6390-pmu";
 
@@ -411,6 +462,22 @@
 };
 
 &tlmm {
+	ts_irq_default: ts-irq-default-state {
+		pins = "gpio63";
+		function = "gpio";
+		bias-pull-up;
+		drive-strength = <2>;
+		input-enable;
+	};
+
+	ts_reset_default: ts-reset-default-state {
+		pins = "gpio62";
+		function = "gpio";
+		bias-disable;
+		drive-strength = <16>;
+		output-low;
+	};
+
 	bt_en_state: bt-default-state {
 		pins = "gpio21";
 		function = "gpio";
@@ -587,7 +654,13 @@
 			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
 		};
 
-		/* L13 is unused. */
+		/* PM8150 LDO13: 3.0V supply for Synaptics DSX touch (vdd/avdd). */
+		vreg_l13a_ts_3p0: ldo13 {
+			regulator-name = "vreg_l13a_ts_3p0";
+			regulator-min-microvolt = <3008000>;
+			regulator-max-microvolt = <3008000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+		};
 
 		vreg_l14a_1p88: ldo14 {
 			regulator-name = "vreg_l14a_1p88";
@@ -790,4 +863,154 @@
 			regulator-max-microvolt = <1800000>;
 			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
 		};	};
+};
+
+/*
+ * Display: Meizu 17 Pro 1080x2340 AMOLED, DSI0 cmd mode with DSC.
+ * Stock: qcom,mdss_dsi_meizu_amoled_cmd @ dsi@ae94000 / phy@ae94400,
+ * reset on PM8150 GPIO3, TE on TLMM GPIO66 (handled by DSI host).
+ * Supplies are bookkeeping rails (firmware-managed); panel driver
+ * panel-meizu-m2091.ko owns the init sequence.
+ */
+/ {
+	m2091_vreg_1p1: regulator-m2091-1p1 {
+		compatible = "regulator-fixed";
+		regulator-name = "m2091_vddd_1p1";
+		regulator-min-microvolt = <1100000>;
+		regulator-max-microvolt = <1100000>;
+		regulator-always-on;
+		regulator-boot-on;
+	};
+};
+
+/*
+ * Synaptics DSX touchscreen @ i2c13 (qupv3 SE5 @ 0xa94000), addr 0x20.
+ * Uses mainline rmi4 (syna,rmi4-i2c) with a local hard-reset addition to
+ * rmi_i2c.c.  Reset GPIO62 is active-high per vendor flags; IRQ GPIO63
+ * falling edge.  vdd = PM8150 LDO13 3.0V, vio = PM8150A LDO1 1.8V.
+ */
+&gpi_dma1 {
+	status = "okay";
+};
+
+&i2c13 {
+	status = "okay";
+	clock-frequency = <400000>;
+
+	touchscreen@20 {
+		compatible = "syna,rmi4-i2c";
+		reg = <0x20>;
+
+		interrupts-extended = <&tlmm 63 IRQ_TYPE_EDGE_FALLING>;
+		reset-gpios = <&tlmm 62 GPIO_ACTIVE_HIGH>;
+
+		vdd-supply = <&vreg_l13a_ts_3p0>;
+		vio-supply = <&vreg_l1_pm8150a_1p8>;
+
+		syna,startup-delay-ms = <200>;
+		syna,reset-delay-ms = <100>;
+
+		pinctrl-names = "default";
+		pinctrl-0 = <&ts_irq_default>, <&ts_reset_default>;
+
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		rmi4-f01@1 {
+			reg = <0x1>;
+			syna,nosleep-mode = <1>;
+		};
+
+		rmi4-f12@12 {
+			reg = <0x12>;
+			syna,sensor-type = <1>;
+		};
+	};
+};
+
+/* PM8150 PON power key (KEY_POWER) is disabled by default in pm8150.dtsi. */
+&pon_pwrkey {
+	status = "okay";
+};
+
+&mdss {
+	status = "okay";
+};
+
+&mdss_dsi0 {
+	status = "okay";
+
+	panel@0 {
+		compatible = "meizu,m2091-amoled";
+		reg = <0>;
+
+		vddio-supply = <&m2091_vreg_s4a_1p8>;
+		vdd-supply = <&m2091_vreg_l17a_3p0>;
+		vddi-supply = <&m2091_vreg_s4a_1p8>;
+		vci-supply = <&m2091_vreg_l17a_3p0>;
+		vddd-supply = <&m2091_vreg_1p1>;
+
+		reset-gpios = <&pm8150_gpios 3 GPIO_ACTIVE_LOW>;
+
+		port {
+			panel_in: endpoint {
+				remote-endpoint = <&mdss_dsi0_out>;
+			};
+		};
+	};
+};
+
+&mdss_dsi0_out {
+	data-lanes = <0 1 2 3>;
+	remote-endpoint = <&panel_in>;
+};
+
+&mdss_dsi0_phy {
+	status = "okay";
+	vdds-supply = <&vreg_l6a_1p2>;
+};
+
+/* PM8150B ADC channels used by the charger driver and battery debug. */
+&pm8150b_adc {
+	channel@7 {
+		reg = <ADC5_USB_IN_I>;
+		qcom,pre-scaling = <1 1>;
+		qcom,hw-settle-time = <200>;
+		label = "usb_in_i_uv";
+	};
+
+	channel@8 {
+		reg = <ADC5_USB_IN_V_16>;
+		qcom,pre-scaling = <1 16>;
+		qcom,hw-settle-time = <200>;
+		label = "usb_in_v_div_16";
+	};
+
+	channel@84 {
+		reg = <ADC5_VBAT_SNS>;
+		qcom,pre-scaling = <1 3>;
+		qcom,hw-settle-time = <200>;
+		qcom,ratiometric;
+		label = "vbat_sns";
+	};
+};
+
+/*
+ * PM8150B SMB5 charger and FG gen4 fuel gauge (minimal local drivers).
+ * SPMI SID 2 (pmic@2).  Registers are addressed through the parent PMIC
+ * regmap: charger 0x1000.., fuel gauge 0x4000...
+ */
+&{/soc@0/spmi@c440000/pmic@2} {
+	smb5_charger: charger@1000 {
+		compatible = "qcom,pm8150b-smb5";
+		reg = <0x1000>;
+		io-channels = <&pm8150b_adc ADC5_USB_IN_V_16>,
+			      <&pm8150b_adc ADC5_USB_IN_I>;
+		io-channel-names = "usbin_v", "usbin_i";
+	};
+
+	fg_gen4: fg@4000 {
+		compatible = "qcom,fg-gen4";
+		reg = <0x4000>;
+	};
 };
