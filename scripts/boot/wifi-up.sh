@@ -17,4 +17,6 @@ if [ -d /sys/class/net/wlp1s0 ]; then
   wpa_supplicant -B -i wlp1s0 -c /etc/wpa-yyds.conf -D nl80211
   sleep 4
   dhclient -1 wlp1s0
+  # no RTC on this board: set clock from NTP once online (apt needs correct date)
+  ntpdate -u ntp.aliyun.com >/dev/null 2>&1 || ntpdate -u pool.ntp.org >/dev/null 2>&1
 fi

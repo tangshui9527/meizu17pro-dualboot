@@ -140,6 +140,8 @@ python3 scripts/add-avb-hash-footer.py <input.img> <out.img> --partition-name re
 - **GPU 已跑通**：实验 A 补丁（`patches/0003-a6xx-skip-secvid-trust-cntl.patch`，跳过会硬挂的 `SECVID_TRUST_CNTL` 写入）实测生效；`scripts/gputest.c` 提交测试 `SUBMIT r=0 / WAIT_FENCE r=0 / FAULTS=0`。详见 `docs/gpu-a650-bringup.md`（含 WAIT_FENCE 绝对超时坑、PM4 parity 包格式）。
 - **开机自启**：`/etc/rc.local` + `/usr/local/sbin/{wdfeed.sh,wifi-up.sh}`（仓库 `scripts/boot/`）：debugfs、qcom_wdt 喂狗、WiFi QCA6390（关 power_save、MAC 90:f0:52:a9:5e:af）、`modprobe msm separate_gpu_kms=1`，冷启动实测全通过。
 - **手机局域网 SSH**：`ssh root@192.168.31.17`（USB 仍是 `172.16.42.1`）。
+- **apt 修复 + 清华源**：板子无 RTC，冷启动时间是 1970 → `apt update` 报 `Release file ... not valid yet`。已装 `ntpdate` 并在 `wifi-up.sh` 的 `dhclient` 后加 `ntpdate -u ntp.aliyun.com` 校时；`/etc/apt/sources.list` 改为 `mirrors.tuna.tsinghua.edu.cn`（bookworm / bookworm-updates / bookworm-security，原文件备份为 `sources.list.bak`）。
+- **SSH 免密**：Mac mini 与笔记本的 `~/.ssh/id_ed25519.pub` 已写入手机 `/root/.ssh/authorized_keys`；两边 `~/.ssh/config` 加了 `Host m2091`（192.168.31.17, root），直接 `ssh m2091` 即可。
 
 ---
 
