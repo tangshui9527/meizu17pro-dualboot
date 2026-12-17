@@ -281,6 +281,14 @@
 &ufs_mem_hc {
 	status = "okay";
 
+	/*
+	 * m2091: SM8250 UFS link shows PA lane errors after ~1-2 minutes.
+	 * Limit the link to HS-G3 Rate-A to test whether this is a marginal
+	 * high-speed signal-integrity / PHY tuning issue.
+	 */
+	limit-hs-gear = <3>;
+	limit-gear-rate = "rate-a";
+
 	vcc-supply = <&m2091_vreg_l17a_3p0>;
 	vcc-max-microamp = <800000>;
 	vccq-supply = <&m2091_vreg_l6a_1p2>;

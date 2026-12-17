@@ -1,0 +1,45 @@
+diff --git a/drivers/ufs/core/ufshcd.c b/drivers/ufs/core/ufshcd.c
+index 4339b33c0..b6e2c4539 100644
+--- a/drivers/ufs/core/ufshcd.c
++++ b/drivers/ufs/core/ufshcd.c
+@@ -11538,7 +11538,13 @@ static int ufshcd_wl_probe(struct scsi_device *sdev)
+ 
+ 	blk_pm_runtime_init(sdev->request_queue, dev);
+ 	pm_runtime_set_autosuspend_delay(dev, 0);
+-	pm_runtime_allow(dev);
++	/*
++	 * m2091: do not allow the UFS device WLUN to runtime-suspend. On this
++	 * SM8250 board the very first HIBERN8 enter/exit during boot leaves
++	 * the UFS link unstable (PA_ERR/GENERIC 0x40 later at runtime), and
++	 * error recovery can then crash in qmp_ufs_power_off with an SError.
++	 */
++	pm_runtime_forbid(dev);
+ 
+ 	return  0;
+ }
+diff --git a/drivers/ufs/host/ufs-qcom.c b/drivers/ufs/host/ufs-qcom.c
+index 08f83d789..c9578d7f5 100644
+--- a/drivers/ufs/host/ufs-qcom.c
++++ b/drivers/ufs/host/ufs-qcom.c
+@@ -1413,7 +1413,7 @@ static void ufs_qcom_set_caps(struct ufs_hba *hba)
+ 	hba->caps |= UFSHCD_CAP_AUTO_BKOPS_SUSPEND;
+ 	hba->caps |= UFSHCD_CAP_WB_EN;
+ 	hba->caps |= UFSHCD_CAP_AGGR_POWER_COLLAPSE;
+-	hba->caps |= UFSHCD_CAP_RPM_AUTOSUSPEND;
++	/* m2091: keep UFS out of runtime suspend/HIBERN8 from probe onwards. */
+ 
+ 	if (host->hw_ver.major >= 0x7)
+ 		hba->caps |= UFSHCD_CAP_TX_EQUALIZATION;
+diff --git a/drivers/ufs/host/ufshcd-pltfrm.c b/drivers/ufs/host/ufshcd-pltfrm.c
+index 169dbc1a7..f79295fa0 100644
+--- a/drivers/ufs/host/ufshcd-pltfrm.c
++++ b/drivers/ufs/host/ufshcd-pltfrm.c
+@@ -701,6 +701,8 @@ int ufshcd_pltfrm_init(struct platform_device *pdev,
+ 
+ 	pm_runtime_set_active(dev);
+ 	pm_runtime_enable(dev);
++	/* m2091: never runtime-suspend the UFS host (avoids PHY power-off). */
++	pm_runtime_forbid(dev);
+ 
+ 	return 0;
+ }

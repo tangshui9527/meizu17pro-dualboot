@@ -23,4 +23,12 @@ for d in /sys/devices/platform/soc*/1d84000.ufshc; do
   [ -e "$d/spm_lvl" ] && echo 0 > "$d/spm_lvl" 2>/dev/null || true
   [ -e "$d/power/control" ] && echo on > "$d/power/control" 2>/dev/null || true
 done
+
+# Also pin runtime PM of the UFS device WLUN and every SCSI LUN. Otherwise the
+# SCSI midlayer still runtime-suspends/resumes the WLUN behind our back; on this
+# board a failed link then makes ufshcd_err_handler resume the WLUN and the
+# recovery path powers off the PHY (qmp_ufs_power_off), which faults with SError.
+for s in /sys/class/scsi_device/*/device; do
+  [ -e "$s/power/control" ] && echo on > "$s/power/control" 2>/dev/null || true
+done
 exit 0
