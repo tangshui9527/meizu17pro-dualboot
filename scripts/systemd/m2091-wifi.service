@@ -1,0 +1,15 @@
+[Unit]
+Description=Meizu 17 Pro WiFi bring-up (QCA6390 / ath11k)
+After=local-fs.target systemd-udevd.service
+Wants=network.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/wifi-up.sh
+TimeoutStartSec=90
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

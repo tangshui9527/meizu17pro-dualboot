@@ -1,0 +1,16 @@
+[Unit]
+Description=Meizu 17 Pro GPU/DRM (msm) bring-up
+After=local-fs.target systemd-udevd.service
+Before=graphical.target phosh.service
+Wants=systemd-udevd.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/m2091-gpu-up.sh
+TimeoutStartSec=35
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

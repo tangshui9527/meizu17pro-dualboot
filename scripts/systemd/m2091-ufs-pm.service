@@ -1,0 +1,13 @@
+[Unit]
+Description=m2091 UFS auto-hibern8 / runtime PM / WriteBooster disable
+DefaultDependencies=no
+RequiresMountsFor=/usr
+After=local-fs.target systemd-udev-trigger.service
+Before=sysinit.target
+ConditionPathExistsGlob=/sys/devices/platform/soc*/1d84000.ufshc
+[Service]
+Type=oneshot
+ExecStart=/bin/sh /usr/local/sbin/m2091-ufs-pm.sh
+RemainAfterExit=yes
+[Install]
+WantedBy=sysinit.target

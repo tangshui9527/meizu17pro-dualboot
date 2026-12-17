@@ -39,8 +39,10 @@
 #define FG_VBATT_MSB_CP		0x41A7
 #define FG_IBATT_LSB_CP		0x41A8
 #define FG_IBATT_MSB_CP		0x41A9
-#define FG_RRADC_TEMP_LSB	0x4288
-#define FG_RRADC_TEMP_MSB	0x4289
+/* PM8150B RRADC block (base 0x4200), BATT_THERM channel. */
+#define FG_RRADC_BATT_THERM_STS	0x4272
+#define FG_RRADC_BATT_THERM_LSB	0x4274
+#define FG_RRADC_BATT_THERM_MSB	0x4275
 
 #define FG_VOLT_NUMR		122070
 #define FG_VOLT_DENR		1000
@@ -158,11 +160,62 @@ static int fg_get_current(struct fg_chip *fg, int *val)
 	return 0;
 }
 
+static int fg_get_rradc_temp(struct fg_chip *fg, int *val)
+{
+	u8 sts, lo, hi, lo2, hi2;
+	int i, rc;
+	u16 raw, raw2;
+
+	for (i = 0; i < 3; i++) {
+		rc = fg_read_byte(fg, FG_RRADC_BATT_THERM_STS, &sts);
+		if (rc)
+			return rc;
+		rc = fg_read_byte(fg, FG_RRADC_BATT_THERM_LSB, &lo);
+		if (rc)
+			return rc;
+		rc = fg_read_byte(fg, FG_RRADC_BATT_THERM_MSB, &hi);
+		if (rc)
+			return rc;
+		rc = fg_read_byte(fg, FG_RRADC_BATT_THERM_LSB, &lo2);
+		if (rc)
+			return rc;
+		rc = fg_read_byte(fg, FG_RRADC_BATT_THERM_MSB, &hi2);
+		if (rc)
+			return rc;
+		raw = lo | (hi << 8);
+		raw2 = lo2 | (hi2 << 8);
+		if (raw == raw2)
+			break;
+	}
+	if (i == 3)
+		return -EAGAIN;
+
+	/*
+	 * RRADC BATT_THERM is 0.25 K/LSB and needs the channel status bit
+	 * set; reject obviously invalid/empty readings so we can fall back
+	 * to the FG ADC channel.
+	 */
+	if (!(sts & 0x3))
+		return -ENODATA;
+
+	/* -40 C .. 100 C is a plausible battery temperature window. */
+	if (raw < 0x3a0 || raw > 0x5dc)
+		return -ERANGE;
+
+	/* Convert 0.25 K/LSB code to Celsius, then report deci-degC. */
+	*val = DIV_ROUND_CLOSEST((int)raw * 250 - 273150, 100);
+	return 0;
+}
+
 static int fg_get_temp(struct fg_chip *fg, int *val)
 {
 	u8 lo, hi;
 	int rc;
 	u16 raw;
+
+	rc = fg_get_rradc_temp(fg, val);
+	if (!rc)
+		return 0;
 
 	rc = fg_read_byte(fg, FG_BATT_TEMP_LSB, &lo);
 	if (rc)
@@ -177,6 +230,15 @@ static int fg_get_temp(struct fg_chip *fg, int *val)
 	return 0;
 }
 
+/*
+ * The FG IBATT register has a small positive zero-current offset on this
+ * device (about +80 mA with charging inhibited and the battery at rest), so
+ * a 30 mA threshold misreports "Charging" while smb5 says "Not charging".
+ * Use a 150 mA deadband: real charging/discharging currents are well above
+ * this, while the idle offset is treated as "Not charging".
+ */
+#define FG_CURRENT_DEADBAND_UA	150000
+
 static int fg_get_status(struct fg_chip *fg, int *val)
 {
 	int rc, cur;
@@ -184,9 +246,9 @@ static int fg_get_status(struct fg_chip *fg, int *val)
 	rc = fg_get_current(fg, &cur);
 	if (rc)
 		return rc;
-	if (cur > 30000)
+	if (cur > FG_CURRENT_DEADBAND_UA)
 		*val = POWER_SUPPLY_STATUS_CHARGING;
-	else if (cur < -30000)
+	else if (cur < -FG_CURRENT_DEADBAND_UA)
 		*val = POWER_SUPPLY_STATUS_DISCHARGING;
 	else
 		*val = POWER_SUPPLY_STATUS_NOT_CHARGING;
@@ -276,7 +338,7 @@ static int fg_probe(struct platform_device *pdev)
 	struct fg_chip *fg;
 	u8 en, sts, alg, soc;
 	u16 vb, ib;
-	u8 tlo, thi, rlo, rhi;
+	u8 tlo, thi, rlo, rhi, rsts, rcfg, rctl;
 	int rc;
 
 	fg = devm_kzalloc(&pdev->dev, sizeof(*fg), GFP_KERNEL);
@@ -339,11 +401,14 @@ static int fg_probe(struct platform_device *pdev)
 	fg_read_checked(fg, FG_IBATT_LSB, FG_IBATT_LSB_CP, &ib);
 	fg_read_byte(fg, FG_BATT_TEMP_LSB, &tlo);
 	fg_read_byte(fg, FG_BATT_TEMP_MSB, &thi);
-	fg_read_byte(fg, FG_RRADC_TEMP_LSB, &rlo);
-	fg_read_byte(fg, FG_RRADC_TEMP_MSB, &rhi);
+	fg_read_byte(fg, FG_RRADC_BATT_THERM_STS, &rsts);
+	fg_read_byte(fg, FG_RRADC_BATT_THERM_LSB, &rlo);
+	fg_read_byte(fg, FG_RRADC_BATT_THERM_MSB, &rhi);
+	fg_read_byte(fg, FG_RRADC_BATT_THERM_MSB + 1, &rcfg);
+	fg_read_byte(fg, 0x4200, &rctl);
 	dev_info(fg->dev,
-		 "FG gen4 probed: base=0x%x en=0x%02x sts=0x%02x alg=0x%02x soc=0x%02x vbat=0x%04x ibat=0x%04x temp=0x%02x/0x%02x rradc=0x%02x/0x%02x\n",
-		 fg->base, en, sts, alg, soc, vb, ib, tlo, thi, rlo, rhi);
+		 "FG gen4 probed: base=0x%x en=0x%02x sts=0x%02x alg=0x%02x soc=0x%02x vbat=0x%04x ibat=0x%04x temp=0x%02x/0x%02x rradc_sts=0x%02x raw=0x%02x/0x%02x cfg=0x%02x ctl=0x%02x\n",
+		 fg->base, en, sts, alg, soc, vb, ib, tlo, thi, rsts, rlo, rhi, rcfg, rctl);
 
 	INIT_DELAYED_WORK(&fg->update_work, fg_update_work);
 	schedule_delayed_work(&fg->update_work, msecs_to_jiffies(10000));
