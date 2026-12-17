@@ -21,6 +21,7 @@ Validated on 2026-12-17. Kernel: Linux 7.3.8-dirty (m2091).
 - `power-driver/qcom_fg_gen4.c`, `power-driver/qcom_smb5.c` (patch 0004).
 - SMB5 exposes `charge_behaviour`: `auto` / `inhibit-charge` (bypass charging).
 - Known issue: FG temperature reads 0 (the 0x4150/0x4151 registers are wrong; use SRAM BATT_TEMP_WORD or RRADC 0x4288/0x4289).
+- Charge limit service: `scripts/systemd/m2091-batt-limit.service` runs `m2091-batt-bypass.sh limit 80` at boot: at >=80% with USB online it sets `inhibit-charge`; at <=77% it restores `auto`. Note sysfs `charge_behaviour` reads back as a selector list (`[auto] inhibit-charge` or `auto [inhibit-charge]`); the script parses the bracketed active value.
 
 ## Power key blank / wake
 

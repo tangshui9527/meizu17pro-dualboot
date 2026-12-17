@@ -160,3 +160,4 @@ python3 scripts/add-avb-hash-footer.py <input.img> <out.img> --partition-name re
 - 内核补丁：`patches/0004-m2091-touch-panel-power-bringup.patch`（`scripts/build-kernel-m2091.sh` 已自动应用）。
 - 新驱动源码：`panel-driver/panel-meizu-m2091.c`、`power-driver/qcom_fg_gen4.c`、`power-driver/qcom_smb5.c`。
 - 电源键脚本与 udev 规则：`scripts/m2091-powerkey.sh`、`scripts/udev/99-backlight-perms.rules`。
+- 电池充电限制：`scripts/systemd/m2091-batt-limit.service`（开机启动 `m2091-batt-bypass.sh limit 80`：≥80% 停充，≤77% 恢复充电）。

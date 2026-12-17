@@ -7,6 +7,16 @@ smb5_is_online() {
 	[ -r "$PSY/smb5/online" ] && [ "$(cat "$PSY/smb5/online")" = 1 ]
 }
 
+# sysfs lists the selector as e.g. "[auto] inhibit-charge" / "[inhibit-charge] auto"
+smb5_current_mode() {
+	raw=$(cat "$PSY/smb5/charge_behaviour" 2>/dev/null)
+	case "$raw" in
+	*"[inhibit-charge]"*) echo inhibit-charge ;;
+	*"[auto]"*) echo auto ;;
+	*) echo "$raw" ;;
+	esac
+}
+
 case "$1" in
 list)
 	for d in "$PSY"/*; do
@@ -54,7 +64,7 @@ limit)
 	while :; do
 		cap=$(cat "$PSY/battery/capacity" 2>/dev/null || echo 0)
 		on=$(cat "$PSY/smb5/online" 2>/dev/null || echo 0)
-		cur=$(cat "$PSY/smb5/charge_behaviour" 2>/dev/null)
+		cur=$(smb5_current_mode)
 		if [ "$on" = 1 ] && [ "$cap" -ge "$N" ] && [ "$cur" = auto ]; then
 			echo inhibit-charge > "$PSY/smb5/charge_behaviour"
 			echo "$(date '+%T') cap=$cap -> inhibit-charge"
@@ -72,7 +82,7 @@ watch)
 			"$(cat "$PSY/battery/capacity" 2>/dev/null)" \
 			"$(cat "$PSY/battery/current_now" 2>/dev/null)" \
 			"$(cat "$PSY/battery/status" 2>/dev/null)" \
-			"$(cat "$PSY/smb5/charge_behaviour" 2>/dev/null)" \
+			"$(smb5_current_mode)" \
 			"$(cat "$PSY/smb5/voltage_now" 2>/dev/null)"
 		sleep 2
 	done

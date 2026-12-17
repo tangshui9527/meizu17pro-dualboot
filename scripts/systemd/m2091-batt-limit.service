@@ -1,0 +1,14 @@
+[Unit]
+Description=Meizu 17 Pro battery charge limit (80% stop / 77% resume)
+After=multi-user.target
+
+[Service]
+Type=simple
+ExecStart=/bin/sh /usr/local/bin/m2091-batt-bypass.sh limit 80
+Restart=always
+RestartSec=5
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target
