@@ -1,5 +1,5 @@
 [Unit]
-Description=m2091 UFS auto-hibern8 / runtime PM / WriteBooster disable
+Description=m2091 UFS clock-scaling / auto-hibern8 / runtime PM disable
 DefaultDependencies=no
 RequiresMountsFor=/usr
 After=local-fs.target systemd-udev-trigger.service
