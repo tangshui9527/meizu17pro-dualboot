@@ -23,7 +23,9 @@ Flyme 不能住 recovery 槽（会进自带 recovery「准备中」死循环）�
 - **Flyme → Debian**：Flyme 内 Magisk root 写 BCB `boot-recovery` → reboot → ABL 引导 recovery 槽 = Debian（实测）。脚本 `scripts/to-linux.sh`（cache 副本 `/cache/to-linux.sh`：`su -c "sh /cache/to-linux.sh"`）。
 - **cache 分区**（sda14，488M）：新增备份 `debian-recovery.img`（当前 recovery 槽镜像，64MiB），余 209M；旧 dd 方案 4 张镜像仍在。
 - **救援**：recovery 槽不再是 TWRP；需要 TWRP 时音量下+电源进 Fastboot，从 Mac `fastboot flash recovery downloads/twrp-meizu17pro/extracted/recovery.img`（或 Flyme root 从 cache 写回）。原厂 boot/dtbo/TWRP 备份都在 `backups/`、`downloads/`、cache。
-- **待补强**：当前 initramfs 不会在每次 Debian 启动时重写 BCB；若 BCB 为空时靠物理键进 Debian（待复测），本次能起但下次默认回 Flyme。可在 initramfs 开机时幂等写入 BCB `boot-recovery` 后重打 recovery 镜像。
+- **物理按键切换（2026-12-18 实测通过）**：BCB 为空时，关机后先按住音量上再按电源，ABL 会按 recovery 模式启动 recovery 槽 = Debian（实测 Debian 内核 cmdline 含 `androidboot.mode=recovery`，系统正常启动、SSH 正常）；因为 BCB 仍为空，这次 Debian 是**一次性启动**，下次正常重启会回到 Flyme。不按键则默认（BCB 空）启动 boot 槽 = Flyme。音量下+电源仍是 Fastboot。
+- **旧 dd 切换脚本已替换**：`/vendor/custom/to-linux.sh` 与 `/vendor/custom/flyme/to-flyme.sh` 原有旧版 dd 脚本会覆盖 boot/dtbo（会破坏 Magisk 31.1 的 Flyme 引导），2026-12-18 已替换为 BCB 切换版，旧脚本备份于 `/data/adb/old-dd-scripts/`。Flyme 侧脚本同步放在 `/data/adb/to-linux.sh`、`/data/local/tmp/to-linux.sh`、`/cache/to-linux.sh`。
+- **待补强**：当前 initramfs 不会在每次 Debian 启动时重写 BCB；所以靠物理键进 Debian 是一次性的，下一次正常重启回 Flyme。若要让 Debian 常驻默认，需在 Debian 里写入 BCB `boot-recovery`（或重打 initramfs 幂等写入）。
 
 ---
 
