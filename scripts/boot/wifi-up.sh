@@ -1,0 +1,20 @@
+#!/bin/bash
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+modprobe pwrseq-qcom-wcn
+modprobe pci-pwrctrl-pwrseq
+modprobe phy-qcom-qmp-pcie
+sleep 2
+modprobe ath11k_pci
+for i in $(seq 1 40); do
+  [ -d /sys/class/net/wlp1s0 ] && break
+  sleep 1
+done
+if [ -d /sys/class/net/wlp1s0 ]; then
+  ip link set wlp1s0 down
+  ip link set wlp1s0 address 90:f0:52:a9:5e:af
+  ip link set wlp1s0 up
+  iw dev wlp1s0 set power_save off
+  wpa_supplicant -B -i wlp1s0 -c /etc/wpa-yyds.conf -D nl80211
+  sleep 4
+  dhclient -1 wlp1s0
+fi

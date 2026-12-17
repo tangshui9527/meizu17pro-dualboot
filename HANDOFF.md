@@ -135,6 +135,14 @@ python3 scripts/add-avb-hash-footer.py <input.img> <out.img> --partition-name re
 
 ---
 
+## 7.5 2026-12-17 更新：GPU 跑通 + 开机自启
+
+- **GPU 已跑通**：实验 A 补丁（`patches/0003-a6xx-skip-secvid-trust-cntl.patch`，跳过会硬挂的 `SECVID_TRUST_CNTL` 写入）实测生效；`scripts/gputest.c` 提交测试 `SUBMIT r=0 / WAIT_FENCE r=0 / FAULTS=0`。详见 `docs/gpu-a650-bringup.md`（含 WAIT_FENCE 绝对超时坑、PM4 parity 包格式）。
+- **开机自启**：`/etc/rc.local` + `/usr/local/sbin/{wdfeed.sh,wifi-up.sh}`（仓库 `scripts/boot/`）：debugfs、qcom_wdt 喂狗、WiFi QCA6390（关 power_save、MAC 90:f0:52:a9:5e:af）、`modprobe msm separate_gpu_kms=1`，冷启动实测全通过。
+- **手机局域网 SSH**：`ssh root@192.168.31.17`（USB 仍是 `172.16.42.1`）。
+
+---
+
 ## 8. 待办 / 下一步
 
 1. **可选**：把主线救援 initramfs 放进 recovery 槽（带 `add-avb-hash-footer.py` footer）——开机音量上+电源直接进主线救援系统（不看 recovery 模式），比 TWRP 更方便；需要先单独构建 `mainline-recovery.img` 并验证，**动 recovery 槽前确保手头有 fastboot 救回路径**。

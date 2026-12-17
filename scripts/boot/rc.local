@@ -1,0 +1,25 @@
+#!/bin/sh -e
+#
+# rc.local  (m2091 mainline bring-up: debugfs, watchdog, WiFi, GPU)
+#
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
+[ -d /sys/kernel/debug/dri ] || mount -t debugfs none /sys/kernel/debug 2>/dev/null || true
+
+# qcom watchdog: feeder process; if the GPU ever hard-locks the phone,
+# the 30s watchdog bite resets it automatically.
+modprobe qcom_wdt 2>/dev/null || true
+if [ -c /dev/watchdog0 ] && ! pgrep -f wdfeed.sh >/dev/null 2>&1; then
+  setsid /usr/local/sbin/wdfeed.sh >/dev/null 2>&1 </dev/null &
+fi
+
+# WiFi QCA6390 (background; PHY takes a few seconds)
+/usr/local/sbin/wifi-up.sh >/tmp/wifi-up.log 2>&1 &
+
+# GPU Adreno 650 (needs the experiment-A patched msm.ko: skips SECVID_TRUST_CNTL)
+modprobe msm separate_gpu_kms=1 2>/dev/null || true
+
+if test -d /etc/boot.d ; then
+	run-parts /etc/boot.d
+fi
+exit 0
