@@ -20,6 +20,8 @@
 #include <dt-bindings/input/input.h>
 #include <dt-bindings/interrupt-controller/irq.h>
 #include <dt-bindings/regulator/qcom,rpmh-regulator.h>
+#include <dt-bindings/sound/qcom,q6afe.h>
+#include <dt-bindings/sound/qcom,q6asm.h>
 #include "sm8250.dtsi"
 #include "pm8150.dtsi"
 #include "pm8150b.dtsi"
@@ -210,6 +212,16 @@
 		regulator-name = "m2091_l18a_0p9";
 		regulator-min-microvolt = <900000>;
 		regulator-max-microvolt = <900000>;
+		regulator-always-on;
+		regulator-boot-on;
+	};
+
+	/* Stock audio_vsys rail feeding the CS35L41 VP inputs (always on). */
+	m2091_vreg_audio_vsys: regulator-audio-vsys {
+		compatible = "regulator-fixed";
+		regulator-name = "m2091_audio_vsys";
+		regulator-min-microvolt = <3800000>;
+		regulator-max-microvolt = <3800000>;
 		regulator-always-on;
 		regulator-boot-on;
 	};
@@ -500,6 +512,20 @@
 		drive-strength = <16>;
 		output-low;
 		bias-pull-up;
+	};
+
+	spi4_audio_active: spi4-audio-active-state {
+		pins = "gpio8", "gpio9", "gpio10", "gpio11";
+		function = "qup4";
+		drive-strength = <6>;
+		bias-disable;
+	};
+
+	spi4_cs1_active: spi4-cs1-active-state {
+		pins = "gpio123";
+		function = "qup_l4";
+		drive-strength = <6>;
+		bias-disable;
 	};
 };
 
@@ -894,11 +920,20 @@
 /*
  * Synaptics DSX touchscreen @ i2c13 (qupv3 SE5 @ 0xa94000), addr 0x20.
  * Uses mainline rmi4 (syna,rmi4-i2c) with a local hard-reset addition to
- * rmi_i2c.c.  Reset GPIO62 is active-high per vendor flags; IRQ GPIO63
- * falling edge.  vdd = PM8150 LDO13 3.0V, vio = PM8150A LDO1 1.8V.
+ * rmi_i2c.c.  Reset GPIO62 is active-low (validated on hardware); IRQ GPIO63
+ * falling edge.  vdd = PM8150 LDO13 3.0V, vio = PM8150L L1C 1.8V (validated).
  */
 &gpi_dma1 {
 	status = "okay";
+};
+
+/* PM8150 RTC: mainline pm8xxx defaults to offset-only mode unless the
+ * controller is explicitly allowed to write the RTC registers directly.
+ * This board has no nvmem/UEFI offset storage, so allow-set-time is required
+ * for hwclock --systohc / fake-hwclock replacement to persist time.
+ */
+&{/soc@0/spmi@c440000/pmic@0/rtc@6000} {
+	allow-set-time;
 };
 
 &i2c13 {
@@ -910,10 +945,10 @@
 		reg = <0x20>;
 
 		interrupts-extended = <&tlmm 63 IRQ_TYPE_EDGE_FALLING>;
-		reset-gpios = <&tlmm 62 GPIO_ACTIVE_HIGH>;
+		reset-gpios = <&tlmm 62 GPIO_ACTIVE_LOW>;
 
 		vdd-supply = <&vreg_l13a_ts_3p0>;
-		vio-supply = <&vreg_l1_pm8150a_1p8>;
+		vio-supply = <&vreg_l1c_1p8>;
 
 		syna,startup-delay-ms = <200>;
 		syna,reset-delay-ms = <100>;
@@ -1020,5 +1055,176 @@
 	fg_gen4: fg@4000 {
 		compatible = "qcom,fg-gen4";
 		reg = <0x4000>;
+	};
+};
+
+/*
+ * Audio bring-up step 1: enable the ADSP remoteproc and the LPASS macro /
+ * SoundWire blocks.  With ADSP running, q6afecc provides the macro clocks
+ * needed by va/rx/tx/wsa macros.  The board-specific sound card is added
+ * separately once the codec topology is verified.
+ */
+&adsp {
+	status = "okay";
+	firmware-name = "qcom/sm8250/adsp.mdt";
+};
+
+&rxmacro {
+	status = "okay";
+};
+
+&txmacro {
+	status = "okay";
+};
+
+&wsamacro {
+	status = "okay";
+};
+
+&swr0 {
+	status = "okay";
+};
+
+&swr1 {
+	status = "okay";
+};
+
+&swr2 {
+	status = "okay";
+};
+
+/*
+ * Stock m2091 ADSP firmware (adsp.mdt, relocatable) spans 0x1f00000 bytes
+ * (0x89500000..0x8b400000) after relocation.  Mainline's adsp_mem was only
+ * 0x1d00000, causing "segment outside memory range".  Give ADSP 0x1f00000
+ * and shift the following unused SP/SS + CDSP carveouts up by 0x200000.
+ */
+&adsp_mem {
+	reg = <0x0 0x8a100000 0x0 0x1f00000>;
+};
+
+&spss_mem {
+	reg = <0x0 0x8c000000 0x0 0x100000>;
+};
+
+&cdsp_secure_heap {
+	/* Shrink by 2 MiB so it ends at 0x90500000 and does not overlap the
+	 * stock cdsp_heap_stock_tail carveout (0x90500000..0x92d00000). */
+	reg = <0x0 0x8c100000 0x0 0x4400000>;
+};
+
+/*
+ * Audio step 3: Meizu 17 Pro uses two Cirrus CS35L41 speaker amplifiers on
+ * QUPv3 SE4 SPI (GPIO8-11 data/clk/CS0, GPIO123 CS1), driven from the LPASS
+ * Primary MI2S (GPIO138 sck, GPIO141 ws, GPIO139/140 data0/1).
+ */
+&spi4 {
+	status = "okay";
+	pinctrl-names = "default";
+	pinctrl-0 = <&spi4_audio_active &spi4_cs1_active>;
+
+	cs35l41_l: speaker-amp@0 {
+		compatible = "cirrus,cs35l41";
+		sound-name-prefix = "SpeakerLeft";
+		reg = <0>;
+		spi-max-frequency = <12000000>;
+		interrupt-parent = <&tlmm>;
+		interrupts = <15 IRQ_TYPE_LEVEL_LOW>;
+		reset-gpios = <&tlmm 137 GPIO_ACTIVE_HIGH>;
+		VA-supply = <&vreg_s4a_1p8>;
+		VP-supply = <&m2091_vreg_audio_vsys>;
+		cirrus,boost-type = <0>;
+		cirrus,boost-peak-milliamp = <3500>;
+		cirrus,boost-ind-nanohenry = <1000>;
+		cirrus,boost-cap-microfarad = <15>;
+		cirrus,asp-sdout-hiz = <3>;
+		cirrus,gpio2-src-select = <4>;
+		cirrus,gpio2-output-enable;
+		#sound-dai-cells = <1>;
+	};
+
+	cs35l41_r: speaker-amp@1 {
+		compatible = "cirrus,cs35l41";
+		sound-name-prefix = "SpeakerRight";
+		reg = <1>;
+		spi-max-frequency = <12000000>;
+		interrupt-parent = <&tlmm>;
+		interrupts = <134 IRQ_TYPE_LEVEL_LOW>;
+		/* Shared reset is owned by cs35l41_l; mainline uses GPIO_ACTIVE_HIGH. */
+		VA-supply = <&vreg_s4a_1p8>;
+		VP-supply = <&m2091_vreg_audio_vsys>;
+		cirrus,boost-type = <0>;
+		cirrus,boost-peak-milliamp = <3500>;
+		cirrus,boost-ind-nanohenry = <1000>;
+		cirrus,boost-cap-microfarad = <15>;
+		cirrus,asp-sdout-hiz = <3>;
+		cirrus,gpio2-src-select = <4>;
+		cirrus,gpio2-output-enable;
+		#sound-dai-cells = <1>;
+	};
+};
+
+/* q6asm front-end DAIs (required by q6asm-dai; mainline MTP forgot these). */
+&q6asmdai {
+	dai@0 {
+		reg = <MSM_FRONTEND_DAI_MULTIMEDIA1>;
+	};
+
+	dai@1 {
+		reg = <MSM_FRONTEND_DAI_MULTIMEDIA2>;
+	};
+
+	dai@2 {
+		reg = <MSM_FRONTEND_DAI_MULTIMEDIA3>;
+	};
+};
+
+/* q6afe back-end DAI for the Primary MI2S playback port. */
+&q6afedai {
+	dai@16 {
+		reg = <PRIMARY_MI2S_RX>;
+		qcom,sd-lines = <0 1>;
+	};
+};
+
+&sound {
+	status = "okay";
+	compatible = "qcom,sm8250-sndcard";
+	model = "Meizu 17 Pro CS35L41";
+	pinctrl-names = "default";
+	pinctrl-0 = <&pri_mi2s_active>;
+
+	mm1-dai-link {
+		link-name = "MultiMedia1";
+		cpu {
+			sound-dai = <&q6asmdai MSM_FRONTEND_DAI_MULTIMEDIA1>;
+		};
+	};
+
+	mm2-dai-link {
+		link-name = "MultiMedia2";
+		cpu {
+			sound-dai = <&q6asmdai MSM_FRONTEND_DAI_MULTIMEDIA2>;
+		};
+	};
+
+	mm3-dai-link {
+		link-name = "MultiMedia3";
+		cpu {
+			sound-dai = <&q6asmdai MSM_FRONTEND_DAI_MULTIMEDIA3>;
+		};
+	};
+
+	speaker-dai-link {
+		link-name = "Primary MI2S Playback";
+		cpu {
+			sound-dai = <&q6afedai PRIMARY_MI2S_RX>;
+		};
+		codec {
+			sound-dai = <&cs35l41_l 0>, <&cs35l41_r 0>;
+		};
+		platform {
+			sound-dai = <&q6routing>;
+		};
 	};
 };

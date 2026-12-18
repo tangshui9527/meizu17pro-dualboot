@@ -1,17 +1,15 @@
 #!/bin/sh -e
 #
-# rc.local  (m2091 mainline bring-up: debugfs, watchdog)
+# rc.local  (m2091 mainline bring-up: debugfs)
 #
 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 
 [ -d /sys/kernel/debug/dri ] || mount -t debugfs none /sys/kernel/debug 2>/dev/null || true
 
-# qcom watchdog: feeder process; if the GPU ever hard-locks the phone,
-# the 30s watchdog bite resets it automatically.
+# qcom watchdog is owned by systemd (RuntimeWatchdogSec in system.conf).
+# Do not start the old userspace feeder (/usr/local/sbin/wdfeed.sh); it
+# would fight systemd for /dev/watchdog0.
 modprobe qcom_wdt 2>/dev/null || true
-if [ -c /dev/watchdog0 ] && ! pgrep -f wdfeed.sh >/dev/null 2>&1; then
-  setsid /usr/local/sbin/wdfeed.sh >/dev/null 2>&1 </dev/null &
-fi
 
 if test -d /etc/boot.d ; then
         run-parts /etc/boot.d
