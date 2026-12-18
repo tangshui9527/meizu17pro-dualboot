@@ -1,0 +1,29 @@
+#!/bin/sh
+# Start Xorg on display :99 as root (needed for KMS/VT access), then run
+# the XFCE session as the unprivileged user tang. GPU rendering uses Adreno 650.
+export DISPLAY=:99
+export XDG_RUNTIME_DIR=/run/user/1000
+if [ ! -d "$XDG_RUNTIME_DIR" ]; then
+    echo "XDG_RUNTIME_DIR $XDG_RUNTIME_DIR missing" >&2
+    exit 1
+fi
+if ! pgrep -f "Xorg :99" >/dev/null 2>&1; then
+    rm -f /tmp/.X99-lock /tmp/.X11-unix/X99
+    /usr/lib/xorg/Xorg :99 -config /etc/X11/xorg.conf.d/10-headless.conf -nolisten tcp -ac >/tmp/xorg99.log 2>&1 &
+    sleep 2
+fi
+exec runuser -u tang -- env DISPLAY=:99 XDG_RUNTIME_DIR=/run/user/1000 dbus-run-session -- sh -c '
+if ! pgrep -x pipewire >/dev/null 2>&1; then
+    pipewire >/tmp/pipewire.log 2>&1 &
+    sleep 1
+fi
+if ! pgrep -x pipewire-pulse >/dev/null 2>&1; then
+    pipewire-pulse >/tmp/pipewire-pulse.log 2>&1 &
+    sleep 1
+fi
+if ! pgrep -x wireplumber >/dev/null 2>&1; then
+    wireplumber >/tmp/wireplumber.log 2>&1 &
+    sleep 1
+fi
+exec startxfce4
+'

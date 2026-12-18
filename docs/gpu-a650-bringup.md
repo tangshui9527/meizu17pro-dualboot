@@ -42,3 +42,11 @@ v7.3.8 `msm_drv.h: timeout_to_jiffies()` 拿传入的 `drm_msm_timespec` 与 `kt
 
 - 局域网：`ssh root@192.168.31.17`（密码见设备，`wlp1s0` DHCP）
 - USB gadget：`ssh root@172.16.42.1`（172.16.42.2/24）
+
+## XFCE 桌面 GPU 加速（2026-12-18 验证）
+
+- `xf86-video-modesetting` 接 `card1`（`msm_dpu`）：`Option "kmsdev" "/dev/dri/card1"`、`Option "AccelMethod" "glamor"`。
+- Xorg 需要打开 `/dev/tty0`；以 `tang` 启动会 `parse_vt_settings: Cannot open /dev/tty0 (Permission denied)`，因此 `vdisplay.service` 改为 root 启动 Xorg（`-nolisten tcp -ac`），再用 `runuser -u tang` 拉起 XFCE，音频/桌面进程仍属 tang。
+- `DISPLAY=:99 glxinfo -B` 实测：`OpenGL renderer string: FD650`、`Accelerated: yes`；`xrandr` 为 DSI-1 `1080x2340`。
+- 配置：`configs/xorg-m2091-gpu.conf`、`scripts/boot/start-vdisplay`、`scripts/systemd/vdisplay.service`；原 dummy 配置备份在手机 `/etc/X11/xorg.conf.d/10-headless.conf.dummy.bak`。
+- 验证命令：`DISPLAY=:99 glxinfo -B`、`DISPLAY=:99 xrandr`、`systemctl is-active vdisplay rd-server`。

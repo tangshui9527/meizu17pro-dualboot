@@ -11,6 +11,7 @@
  */
 
 #include <linux/delay.h>
+#include <linux/mutex.h>
 #include <linux/module.h>
 #include <linux/of.h>
 #include <linux/platform_device.h>
@@ -39,10 +40,28 @@
 #define FG_VBATT_MSB_CP		0x41A7
 #define FG_IBATT_LSB_CP		0x41A8
 #define FG_IBATT_MSB_CP		0x41A9
-/* PM8150B RRADC block (base 0x4200), BATT_THERM channel. */
-#define FG_RRADC_BATT_THERM_STS	0x4272
-#define FG_RRADC_BATT_THERM_LSB	0x4274
-#define FG_RRADC_BATT_THERM_MSB	0x4275
+/* PM8150B FG MEM_IF (base 0x4300) direct SRAM access. */
+#define FG_MEM_IF_BASE			0x4300
+#define FG_MEM_IF_INT_RT_STS		0x4310
+#define FG_MEM_IF_MEM_ARB_CFG		0x4340
+#define FG_MEM_IF_MEM_INTF_CFG		0x4350
+#define FG_MEM_ARB_REQ_BIT		BIT(0)
+#define FG_MEM_ACCESS_REQ_BIT		BIT(7)
+#define FG_IACS_SLCT_BIT		BIT(5)
+#define FG_GEN4_MEM_GNT_BIT		BIT(3)
+#define FG_GEN4_DMA_XCP_BIT		BIT(2)
+#define FG_MEM_IF_DMA_STS		0x4370
+#define FG_MEM_IF_DMA_CTL		0x4371
+#define FG_DMA_WRITE_ERR_BIT		BIT(1)
+#define FG_DMA_READ_ERR_BIT		BIT(2)
+#define FG_DMA_CLEAR_LOG_BIT		BIT(0)
+#define FG_DMA_ADDR_KIND_BIT		BIT(1)
+#define FG_MEM_ARB_LO_LATENCY_BIT	BIT(1)
+#define FG_MEM_CLR_LOG_BIT		BIT(2)
+#define FG_BATT_INFO_PEEK_MUX4		0x41EE
+#define FG_ALG_ACTIVE_PEEK_CFG		0xac
+/* Word 328 (BATT_TEMP_WORD) lives in GEN4 DMA4 partition. */
+#define FG_SRAM_BATT_TEMP_ADDR		0x4858
 
 #define FG_VOLT_NUMR		122070
 #define FG_VOLT_DENR		1000
@@ -56,6 +75,7 @@ struct fg_chip {
 	u32 base;
 	struct power_supply *psy;
 	struct delayed_work update_work;
+	struct mutex sram_lock;
 };
 
 static int fg_read_byte(struct fg_chip *fg, u32 off, u8 *val)
@@ -160,51 +180,100 @@ static int fg_get_current(struct fg_chip *fg, int *val)
 	return 0;
 }
 
-static int fg_get_rradc_temp(struct fg_chip *fg, int *val)
+static int fg_dma_init(struct fg_chip *fg)
 {
-	u8 sts, lo, hi, lo2, hi2;
-	int i, rc;
-	u16 raw, raw2;
+	unsigned int sts;
+	int rc;
 
-	for (i = 0; i < 3; i++) {
-		rc = fg_read_byte(fg, FG_RRADC_BATT_THERM_STS, &sts);
+	rc = regmap_read(fg->regmap, FG_MEM_IF_DMA_STS, &sts);
+	if (rc)
+		return rc;
+
+	if (sts & (FG_DMA_WRITE_ERR_BIT | FG_DMA_READ_ERR_BIT)) {
+		rc = fg_write_bits(fg, FG_MEM_IF_DMA_CTL,
+				   FG_DMA_CLEAR_LOG_BIT, FG_DMA_CLEAR_LOG_BIT);
 		if (rc)
 			return rc;
-		rc = fg_read_byte(fg, FG_RRADC_BATT_THERM_LSB, &lo);
+		rc = fg_write_bits(fg, FG_MEM_IF_DMA_CTL,
+				   FG_DMA_CLEAR_LOG_BIT, 0);
 		if (rc)
 			return rc;
-		rc = fg_read_byte(fg, FG_RRADC_BATT_THERM_MSB, &hi);
-		if (rc)
-			return rc;
-		rc = fg_read_byte(fg, FG_RRADC_BATT_THERM_LSB, &lo2);
-		if (rc)
-			return rc;
-		rc = fg_read_byte(fg, FG_RRADC_BATT_THERM_MSB, &hi2);
-		if (rc)
-			return rc;
-		raw = lo | (hi << 8);
-		raw2 = lo2 | (hi2 << 8);
-		if (raw == raw2)
-			break;
 	}
-	if (i == 3)
-		return -EAGAIN;
 
-	/*
-	 * RRADC BATT_THERM is 0.25 K/LSB and needs the channel status bit
-	 * set; reject obviously invalid/empty readings so we can fall back
-	 * to the FG ADC channel.
-	 */
-	if (!(sts & 0x3))
-		return -ENODATA;
+	rc = fg_write_bits(fg, FG_MEM_IF_DMA_CTL, FG_DMA_ADDR_KIND_BIT,
+			   FG_DMA_ADDR_KIND_BIT);
+	if (rc)
+		return rc;
 
-	/* -40 C .. 100 C is a plausible battery temperature window. */
-	if (raw < 0x3a0 || raw > 0x5dc)
-		return -ERANGE;
+	/* Release any stale DMA request first. */
+	rc = fg_write_bits(fg, FG_MEM_IF_MEM_INTF_CFG,
+			   FG_MEM_ACCESS_REQ_BIT | FG_IACS_SLCT_BIT, 0);
+	if (rc)
+		return rc;
+	rc = fg_write_bits(fg, FG_MEM_IF_MEM_ARB_CFG, FG_MEM_ARB_REQ_BIT, 0);
+	if (rc)
+		return rc;
 
-	/* Convert 0.25 K/LSB code to Celsius, then report deci-degC. */
-	*val = DIV_ROUND_CLOSEST((int)raw * 250 - 273150, 100);
-	return 0;
+	/* Always use low-latency mode and clear the arbitration log bit. */
+	rc = fg_write_bits(fg, FG_MEM_IF_MEM_ARB_CFG,
+			   FG_MEM_ARB_LO_LATENCY_BIT | FG_MEM_CLR_LOG_BIT,
+			   FG_MEM_ARB_LO_LATENCY_BIT);
+	if (rc)
+		return rc;
+
+	rc = regmap_write(fg->regmap, FG_BATT_INFO_PEEK_MUX4,
+			  FG_ALG_ACTIVE_PEEK_CFG);
+	return rc;
+}
+
+static int fg_get_sram_temp(struct fg_chip *fg, int *val)
+{
+	unsigned int sts;
+	u8 buf[2];
+	int i, rc;
+
+	mutex_lock(&fg->sram_lock);
+
+	rc = fg_write_bits(fg, FG_MEM_IF_MEM_ARB_CFG, FG_MEM_ARB_REQ_BIT,
+			   FG_MEM_ARB_REQ_BIT);
+	if (rc)
+		goto out_unlock;
+
+	rc = fg_write_bits(fg, FG_MEM_IF_MEM_INTF_CFG,
+			   FG_MEM_ACCESS_REQ_BIT | FG_IACS_SLCT_BIT,
+			   FG_MEM_ACCESS_REQ_BIT);
+	if (rc)
+		goto out_release_arb;
+
+	usleep_range(40, 50);
+	for (i = 0; i < 20; i++) {
+		rc = regmap_read(fg->regmap, FG_MEM_IF_INT_RT_STS, &sts);
+		if (rc)
+			goto out_release_all;
+		if (sts & FG_GEN4_MEM_GNT_BIT)
+			break;
+		usleep_range(5000, 6000);
+	}
+	if (!(sts & FG_GEN4_MEM_GNT_BIT)) {
+		rc = -ETIMEDOUT;
+		goto out_release_all;
+	}
+
+	rc = regmap_bulk_read(fg->regmap, FG_SRAM_BATT_TEMP_ADDR, buf, 2);
+	if (rc)
+		goto out_release_all;
+
+	/* 10-bit signed, 0.25 degC/LSB; report deci-degC. */
+	*val = sign_extend32(buf[0] | (buf[1] << 8), 9) * 100 / 40;
+
+out_release_all:
+	fg_write_bits(fg, FG_MEM_IF_MEM_INTF_CFG,
+		      FG_MEM_ACCESS_REQ_BIT | FG_IACS_SLCT_BIT, 0);
+out_release_arb:
+	fg_write_bits(fg, FG_MEM_IF_MEM_ARB_CFG, FG_MEM_ARB_REQ_BIT, 0);
+out_unlock:
+	mutex_unlock(&fg->sram_lock);
+	return rc;
 }
 
 static int fg_get_temp(struct fg_chip *fg, int *val)
@@ -213,7 +282,7 @@ static int fg_get_temp(struct fg_chip *fg, int *val)
 	int rc;
 	u16 raw;
 
-	rc = fg_get_rradc_temp(fg, val);
+	rc = fg_get_sram_temp(fg, val);
 	if (!rc)
 		return 0;
 
@@ -241,7 +310,25 @@ static int fg_get_temp(struct fg_chip *fg, int *val)
 
 static int fg_get_status(struct fg_chip *fg, int *val)
 {
+	struct power_supply *chg;
+	union power_supply_propval pval;
 	int rc, cur;
+
+	/*
+	 * Prefer the charger's state when it is available: the FG current has
+	 * a positive zero offset and can read slightly positive while charging
+	 * is inhibited.  Fall back to current direction when smb5 is absent.
+	 */
+	chg = power_supply_get_by_name("smb5");
+	if (chg) {
+		rc = power_supply_get_property(chg, POWER_SUPPLY_PROP_STATUS,
+					       &pval);
+		power_supply_put(chg);
+		if (!rc) {
+			*val = pval.intval;
+			return 0;
+		}
+	}
 
 	rc = fg_get_current(fg, &cur);
 	if (rc)
@@ -338,7 +425,7 @@ static int fg_probe(struct platform_device *pdev)
 	struct fg_chip *fg;
 	u8 en, sts, alg, soc;
 	u16 vb, ib;
-	u8 tlo, thi, rlo, rhi, rsts, rcfg, rctl;
+	u8 tlo, thi;
 	int rc;
 
 	fg = devm_kzalloc(&pdev->dev, sizeof(*fg), GFP_KERNEL);
@@ -384,6 +471,10 @@ static int fg_probe(struct platform_device *pdev)
 			dev_warn(fg->dev, "FG SOC_READY timed out\n");
 	}
 
+	rc = fg_dma_init(fg);
+	if (rc)
+		dev_warn(fg->dev, "FG DMA init failed rc=%d\n", rc);
+
 	cfg.drv_data = fg;
 	cfg.fwnode = dev_fwnode(fg->dev);
 
@@ -401,15 +492,11 @@ static int fg_probe(struct platform_device *pdev)
 	fg_read_checked(fg, FG_IBATT_LSB, FG_IBATT_LSB_CP, &ib);
 	fg_read_byte(fg, FG_BATT_TEMP_LSB, &tlo);
 	fg_read_byte(fg, FG_BATT_TEMP_MSB, &thi);
-	fg_read_byte(fg, FG_RRADC_BATT_THERM_STS, &rsts);
-	fg_read_byte(fg, FG_RRADC_BATT_THERM_LSB, &rlo);
-	fg_read_byte(fg, FG_RRADC_BATT_THERM_MSB, &rhi);
-	fg_read_byte(fg, FG_RRADC_BATT_THERM_MSB + 1, &rcfg);
-	fg_read_byte(fg, 0x4200, &rctl);
 	dev_info(fg->dev,
-		 "FG gen4 probed: base=0x%x en=0x%02x sts=0x%02x alg=0x%02x soc=0x%02x vbat=0x%04x ibat=0x%04x temp=0x%02x/0x%02x rradc_sts=0x%02x raw=0x%02x/0x%02x cfg=0x%02x ctl=0x%02x\n",
-		 fg->base, en, sts, alg, soc, vb, ib, tlo, thi, rsts, rlo, rhi, rcfg, rctl);
+		 "FG gen4 probed: base=0x%x en=0x%02x sts=0x%02x alg=0x%02x soc=0x%02x vbat=0x%04x ibat=0x%04x temp=0x%02x/0x%02x\n",
+		 fg->base, en, sts, alg, soc, vb, ib, tlo, thi);
 
+	mutex_init(&fg->sram_lock);
 	INIT_DELAYED_WORK(&fg->update_work, fg_update_work);
 	schedule_delayed_work(&fg->update_work, msecs_to_jiffies(10000));
 	return 0;

@@ -1,0 +1,15 @@
+[Unit]
+Description=XFCE desktop on virtual display :99 (headless)
+After=network.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/start-vdisplay
+Restart=on-failure
+RestartSec=3
+User=root
+WorkingDirectory=/home/tang
+Environment=XDG_RUNTIME_DIR=/run/user/1000
+
+[Install]
+WantedBy=multi-user.target

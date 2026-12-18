@@ -1,0 +1,12 @@
+[Unit]
+Description=Keep Android BCB set to Debian (recovery slot) across reboots
+After=local-fs.target
+Before=umount.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/m2091-bcb-debian.sh
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target
