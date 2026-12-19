@@ -1,0 +1,42 @@
+diff --git a/drivers/media/platform/qcom/iris/iris_firmware.c b/drivers/media/platform/qcom/iris/iris_firmware.c
+index ea9654dd6..9424b0edb 100644
+--- a/drivers/media/platform/qcom/iris/iris_firmware.c
++++ b/drivers/media/platform/qcom/iris/iris_firmware.c
+@@ -35,6 +35,14 @@ static int iris_load_fw_to_memory(struct iris_core *core, const char *fw_name)
+ 	if (ret)
+ 		return ret;
+ 
++	/*
++	 * Meizu m2091 (SM8250) TZ only accepts the VPU firmware load region at
++	 * 0x89b00000 (size 0x500000); the DT video_mem node still describes
++	 * another window, so force the address here until DT is updated.
++	 */
++	res.start = 0x89b00000;
++	res.end = res.start + 0x500000 - 1;
++
+ 	mem_phys = res.start;
+ 	res_size = resource_size(&res);
+ 
+diff --git a/drivers/media/platform/qcom/iris/iris_probe.c b/drivers/media/platform/qcom/iris/iris_probe.c
+index 5e5d77736..804d2971f 100644
+--- a/drivers/media/platform/qcom/iris/iris_probe.c
++++ b/drivers/media/platform/qcom/iris/iris_probe.c
+@@ -362,6 +362,18 @@ static int iris_probe(struct platform_device *pdev)
+ 	if (ret)
+ 		goto err_vdev_unreg_enc;
+ 
++	ret = pm_runtime_resume_and_get(dev);
++	if (ret)
++		goto err_vdev_unreg_enc;
++
++	ret = iris_core_init(core);
++	if (ret) {
++		dev_err(dev, "probe: core init failed: %d\n", ret);
++		pm_runtime_put_sync(dev);
++		return ret;
++	}
++	pm_runtime_put_sync(dev);
++
+ 	return 0;
+ 
+ err_vdev_unreg_enc:
