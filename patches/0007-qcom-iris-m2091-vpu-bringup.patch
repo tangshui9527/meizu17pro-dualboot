@@ -17,6 +17,53 @@ index ea9654dd6..9424b0edb 100644
  	mem_phys = res.start;
  	res_size = resource_size(&res);
  
+diff --git a/drivers/media/platform/qcom/iris/iris_hfi_gen1_command.c b/drivers/media/platform/qcom/iris/iris_hfi_gen1_command.c
+index f6e9cbfcc..8f87ed280 100644
+--- a/drivers/media/platform/qcom/iris/iris_hfi_gen1_command.c
++++ b/drivers/media/platform/qcom/iris/iris_hfi_gen1_command.c
+@@ -452,6 +452,11 @@ static int iris_hfi_gen1_session_unset_buffers(struct iris_inst *inst, struct ir
+ 
+ static int iris_hfi_gen1_session_drain(struct iris_inst *inst, u32 plane)
+ {
++	/*
++	 * SM8250 VPU20 p4 firmware (<= 1.0.87) rejects the dummy EOS buffer if
++	 * packet_buffer is 0xdeadb000 (responds with SESSION_ERROR 0x1004),
++	 * so send a NULL address like the Venus driver does for IRIS2.
++	 */
+ 	if (inst->domain == DECODER) {
+ 		struct hfi_session_empty_buffer_compressed_pkt ip_pkt = {0};
+ 
+@@ -459,7 +464,7 @@ static int iris_hfi_gen1_session_drain(struct iris_inst *inst, u32 plane)
+ 		ip_pkt.shdr.hdr.pkt_type = HFI_CMD_SESSION_EMPTY_BUFFER;
+ 		ip_pkt.shdr.session_id = inst->session_id;
+ 		ip_pkt.flags = HFI_BUFFERFLAG_EOS;
+-		ip_pkt.packet_buffer = 0xdeadb000;
++		ip_pkt.packet_buffer = 0;
+ 
+ 		return iris_hfi_queue_cmd_write(inst->core, &ip_pkt, ip_pkt.shdr.hdr.size);
+ 	}
+@@ -471,7 +476,7 @@ static int iris_hfi_gen1_session_drain(struct iris_inst *inst, u32 plane)
+ 		ip_pkt.shdr.hdr.pkt_type = HFI_CMD_SESSION_EMPTY_BUFFER;
+ 		ip_pkt.shdr.session_id = inst->session_id;
+ 		ip_pkt.flags = HFI_BUFFERFLAG_EOS;
+-		ip_pkt.packet_buffer = 0xdeadb000;
++		ip_pkt.packet_buffer = 0;
+ 
+ 		return iris_hfi_queue_cmd_write(inst->core, &ip_pkt, ip_pkt.shdr.hdr.size);
+ 	}
+diff --git a/drivers/media/platform/qcom/iris/iris_hfi_gen1_response.c b/drivers/media/platform/qcom/iris/iris_hfi_gen1_response.c
+index e2b95c22f..a9f89bc8b 100644
+--- a/drivers/media/platform/qcom/iris/iris_hfi_gen1_response.c
++++ b/drivers/media/platform/qcom/iris/iris_hfi_gen1_response.c
+@@ -349,7 +349,7 @@ static void iris_hfi_gen1_session_etb_done(struct iris_inst *inst, void *packet)
+ 	bool found = false;
+ 
+ 	/* EOS buffer sent via drain won't be in v4l2 buffer list */
+-	if (pkt->packet_buffer == 0xdeadb000)
++	if (pkt->packet_buffer == 0xdeadb000 || !pkt->packet_buffer)
+ 		return;
+ 
+ 	v4l2_m2m_for_each_src_buf_safe(m2m_ctx, m2m_buffer, n) {
 diff --git a/drivers/media/platform/qcom/iris/iris_probe.c b/drivers/media/platform/qcom/iris/iris_probe.c
 index 5e5d77736..804d2971f 100644
 --- a/drivers/media/platform/qcom/iris/iris_probe.c

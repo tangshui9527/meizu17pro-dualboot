@@ -37,6 +37,31 @@ Status: **working** — H.264 → NV12 hardware decode on `/dev/video0` via main
    do this and then decoded 88 frames (NV12 640x384, 368640 bytes each, I/P/B
    pattern visible in flags).
 
+4. **EOS / drain on VPU20 p4 firmware (session error 0x1004)**
+   `V4L2_DEC_CMD_STOP` (used by GStreamer's stateful decoder on EOS) calls
+   `iris_hfi_gen1_session_drain()`, which sent an empty `HFI_CMD_SESSION_EMPTY_BUFFER`
+   with `packet_buffer = 0xdeadb000`. SM8250 firmware (VPU20 p4, <= 1.0.87) answers
+   `SESSION_ERROR` `0x1004` and the driver ends up wedged (interrupt thread stuck,
+   rmmod hangs, needs a hard reboot). Same quirk is documented in the Venus driver
+   (`vdec.c`: IS_IRIS2 + fw <= 1.0.87 -> NULL EOS addr). Fix: send
+   `packet_buffer = 0` for drain and ignore ETB_DONE with zero packet_buffer.
+
+## Testing hardware decode (GStreamer)
+
+Packages on the phone: `gstreamer1.0-tools gstreamer1.0-plugins-base
+gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-x scrot`.
+
+- Headless decode check (all 30 frames, ~20 ms, clean EOS):
+  `gst-launch-1.0 -e filesrc location=/var/tmp/h264test.264 ! h264parse ! v4l2h264dec ! video/x-raw,format=NV12 ! fakesink sync=false`
+- Visible playback on the XFCE desktop (display :99, visible through RustDesk):
+  `DISPLAY=:99 gst-launch-1.0 filesrc location=/var/tmp/h264loop.264 ! h264parse ! v4l2h264dec ! videoconvert ! ximagesink sync=true`
+  (`h264loop.264` = h264test.264 concatenated 60 times = 60 s loop, 5.99 MB).
+- Note: RustDesk/remote desktop does NOT use the phone VPU; the VPU decode is done
+  by `v4l2h264dec` on `/dev/video0`, RustDesk only mirrors the XFCE window.
+- `qcom-iris ... error in ftb done` in dmesg at teardown is cosmetic (drain EOS
+  completion for an already-released tag); pipeline still prints EOS normally.
+- Screenshot: `docs/hwdec-xfce-screenshot.png`.
+
 ## Deployed artifacts
 
 - Module installed at
