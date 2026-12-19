@@ -1,0 +1,6 @@
+[Unit]
+Description=m2091 health heartbeat
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/m2091-health-heartbeat.sh

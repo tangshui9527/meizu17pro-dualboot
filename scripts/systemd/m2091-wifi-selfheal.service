@@ -1,0 +1,16 @@
+[Unit]
+Description=Meizu 17 Pro WiFi self-healing watchdog (QCA6390 / wlp1s0)
+After=m2091-wifi.service local-fs.target
+Wants=m2091-wifi.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+ExecStart=/usr/local/sbin/wifi-selfheal.sh
+Restart=always
+RestartSec=10
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,11 @@
+[Unit]
+Description=m2091 Waydroid guard timer
+
+[Timer]
+OnBootSec=45s
+OnUnitActiveSec=30s
+AccuracySec=5s
+Unit=m2091-waydroid-guard.service
+
+[Install]
+WantedBy=timers.target

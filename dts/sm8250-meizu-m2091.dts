@@ -927,13 +927,15 @@
 	status = "okay";
 };
 
-/* PM8150 RTC: mainline pm8xxx defaults to offset-only mode unless the
- * controller is explicitly allowed to write the RTC registers directly.
- * This board has no nvmem/UEFI offset storage, so allow-set-time is required
- * for hwclock --systohc / fake-hwclock replacement to persist time.
+/* PM8150 RTC: SPMI write ownership for the RTC block belongs to another
+ * execution environment on this board, so direct RTC register writes are
+ * rejected by the arbiter (EPERM) and only spam the console/log.  Keep the
+ * driver in read-only/offset mode (no allow-set-time); system time is
+ * persisted by fake-hwclock + NTP instead.
  */
 &{/soc@0/spmi@c440000/pmic@0/rtc@6000} {
-	allow-set-time;
+	status = "okay";
+	qcom,no-alarm;
 };
 
 &i2c13 {
@@ -1183,7 +1185,8 @@
 &q6afedai {
 	dai@16 {
 		reg = <PRIMARY_MI2S_RX>;
-		qcom,sd-lines = <0 1>;
+		/* Stock DT uses msm-mi2s-rx-lines = <0x02>: Primary MI2S SD1 (GPIO140). */
+		qcom,sd-lines = <1>;
 	};
 };
 

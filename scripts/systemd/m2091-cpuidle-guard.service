@@ -1,0 +1,12 @@
+[Unit]
+Description=m2091 cpuidle deep-state guard (disable PSCI rail collapse)
+After=local-fs.target
+Before=m2091-waydroid-guard.timer
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/m2091-cpuidle-guard.sh
+
+[Install]
+WantedBy=multi-user.target

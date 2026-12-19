@@ -1,0 +1,11 @@
+[Unit]
+Description=m2091 kmsg watcher cpu %i
+After=local-fs.target m2091-irqstack-load.service
+Requires=m2091-irqstack-load.service
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 -u /usr/local/sbin/m2091-irqwatch2.py %i
+Restart=always
+RestartSec=1
+[Install]
+WantedBy=multi-user.target

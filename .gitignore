@@ -18,3 +18,13 @@ downloads/
 # Local kernel build tree with full git history
 linux-screen/
 *.dtb
+
+# Runtime logs and kernel module build outputs
+logs/
+ashmem-mod/*.o
+ashmem-mod/*.ko
+ashmem-mod/*.mod
+ashmem-mod/*.mod.c
+ashmem-mod/.*.cmd
+ashmem-mod/modules.order
+ashmem-mod/Module.symvers

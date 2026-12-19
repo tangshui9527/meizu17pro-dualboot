@@ -1,0 +1,11 @@
+[Unit]
+Description=m2091 persistent kernel log capture
+
+[Service]
+Type=simple
+Restart=always
+RestartSec=2
+ExecStart=/usr/local/sbin/m2091-kernel-log.sh
+
+[Install]
+WantedBy=multi-user.target

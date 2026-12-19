@@ -1,0 +1,10 @@
+[Unit]
+Description=load m2091 stackdump module with runtime symbols
+After=local-fs.target
+Before=m2091-irqwatch@0.service m2091-irqwatch@1.service m2091-irqwatch@2.service m2091-irqwatch@3.service m2091-irqwatch@4.service m2091-irqwatch@5.service m2091-irqwatch@6.service m2091-irqwatch@7.service
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/sh /usr/local/sbin/m2091-irqstack-load.sh
+[Install]
+WantedBy=multi-user.target
