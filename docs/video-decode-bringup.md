@@ -45,5 +45,10 @@ Status: **working** — H.264 → NV12 hardware decode on `/dev/video0` via main
 - Test client `/var/tmp/v4l2dec` (`/var/tmp/v4l2dec.c`), clip
   `/var/tmp/h264test.264` (640x360 High, 99889 B, 1 s).
 - Depends on patched `mdt_loader.ko` (repaired each boot by initramfs).
+- Removed the old blacklist (`/etc/modprobe.d/blacklist-qcom-iris.conf` ->
+  `.disabled`), which was added back when firmware was missing; udev now
+  autoloads the module on device add again (verified via `udevadm trigger`).
+- Verified on a fresh boot (2026-12-20 04:03): `modprobe qcom_iris` ->
+  `/dev/video0` decode runs 88 frames with no SMMU faults.
 - TODO: dtb `video_mem` move to 0x89b00000+0x500000 (and slpi_mem shrink),
   crash-log analysis report, encoder (`/dev/video1`) smoke test.
