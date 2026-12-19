@@ -4,7 +4,10 @@ import os, re, time, glob, socket, threading, queue, select, sys, fcntl
 CPU = int(sys.argv[1]) if len(sys.argv) > 1 else 0
 HOSTS = [("172.16.42.2", 23458), ("192.168.31.88", 23458)]
 TTY = "/dev/ttyGS0"
+LOCAL_LOG = "/var/tmp/m2091-irqwatch-local.log"
 q = queue.Queue(maxsize=30000)
+sq = queue.Queue(maxsize=500)
+peer_q = queue.Queue(maxsize=100)
 KW = ('rcu', 'stall', 'watchdog', 'nmi', 'lockup', 'bug:', 'oops', 'panic',
       'call trace', 'ath11k', 'iommu', 'drm', 'binder', 'out of memory', 'hung')
 tty_fd = None
@@ -76,14 +79,65 @@ def sender():
                 except Exception: pass
                 sock = None
 
+def local_log(s):
+    try:
+        if not (s.lstrip().startswith('###') or s.lstrip().startswith('===') or s.lstrip().startswith('KMSG') or 'PEERSTALL' in s or 'STALLDUMP' in s or 'PRETRIGGER' in s):
+            return
+        fd = os.open(LOCAL_LOG, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o644)
+        try:
+            os.write(fd, s.encode('utf-8', 'replace'))
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+    except Exception:
+        pass
+
 def enqueue(s, ser=False):
-    if ser:
-        b = s.encode('utf-8', 'replace') if isinstance(s, str) else s
-        if len(b) > 16000:
-            b = b[:16000] + b"\n...[serial truncated]\n"
-        serial_write(b)
+    local_log(s)
     try: q.put_nowait((s, False))
     except queue.Full: pass
+    if ser:
+        try: sq.put_nowait(s)
+        except queue.Full: pass
+
+def ser_worker():
+    while True:
+        s = sq.get()
+        b = s.encode('utf-8', 'replace') if isinstance(s, str) else s
+        if len(b) > 12000:
+            b = b[:12000] + b"\n...[serial truncated]\n"
+        serial_write(b)
+
+def serial_hb():
+    if tty_fd is None: return
+    try:
+        if tty_lock_fd is not None:
+            fcntl.flock(tty_lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        msg = f"SHB cpu={CPU} up={read_file('/proc/uptime').strip().split()[0]}\n".encode()
+        os.write(tty_fd, msg)
+    except Exception:
+        pass
+    finally:
+        if tty_lock_fd is not None:
+            try: fcntl.flock(tty_lock_fd, fcntl.LOCK_UN)
+            except Exception: pass
+
+HB_DIR = '/dev/shm'
+hb_fd = None
+def hb_path(c): return f'{HB_DIR}/m2091-hb-{c}'
+
+def init_hb():
+    global hb_fd
+    try:
+        hb_fd = os.open(hb_path(CPU), os.O_CREAT | os.O_RDWR, 0o644)
+        os.pwrite(hb_fd, f"{time.monotonic():12.3f}".encode(), 0)
+    except Exception:
+        hb_fd = None
+
+def touch_hb():
+    if hb_fd is None: return
+    try: os.pwrite(hb_fd, f"{time.monotonic():12.3f}".encode(), 0)
+    except Exception: pass
 
 def read_file(path):
     try:
@@ -97,7 +151,42 @@ def try_lock(name):
     except Exception:
         return False
 
-def dump_irqstack(cpu):
+def peer_worker():
+    while True:
+        c, age = peer_q.get()
+        try:
+            enqueue(f"\n### PEERSTALL detected_by=cpu{CPU} target=cpu{c} age={age:.2f} up={read_file('/proc/uptime').strip()}\n", ser=True)
+            dump_irqstack(c, ser=True); dump_tasks(c, ser=False)
+            enqueue(f"\n### VMCHECK uptime={read_file('/proc/uptime').strip()}\n{read_file('/proc/m2091_vmcheck')}\n")
+            enqueue("\n### INTERRUPTS\n" + read_file('/proc/interrupts'))
+        except Exception as e:
+            enqueue(f"\n### PEERERR target=cpu{c}: {e}\n", ser=True)
+
+def hb_thread():
+    try:
+        os.sched_setscheduler(0, os.SCHED_FIFO, os.sched_param(5))
+    except Exception:
+        pass
+    start = time.monotonic()
+    while True:
+        touch_hb()
+        now = time.monotonic()
+        if now - start >= 8:
+            for c in range(8):
+                if c == CPU: continue
+                try:
+                    val = float(open(hb_path(c)).read().strip())
+                    age = now - val
+                except Exception:
+                    age = 9999.0
+                if age < 0.8: continue
+                key = f'{c}-{int(now // 10)}'
+                if not try_lock(f'm2091-peer-{key}'): continue
+                try: peer_q.put_nowait((c, age))
+                except queue.Full: pass
+        time.sleep(0.1)
+
+def dump_irqstack(cpu, ser=True):
     try:
         fd = os.open('/proc/m2091_irqstack', os.O_RDWR)
         try:
@@ -109,9 +198,9 @@ def dump_irqstack(cpu):
                 chunks.append(b)
         finally: os.close(fd)
         txt = b''.join(chunks).decode('utf-8', 'replace')
-        enqueue(f"\n### IRQSTACK cpu={cpu} uptime={read_file('/proc/uptime').strip()}\n{txt}\n", ser=True)
+        enqueue(f"\n### IRQSTACK cpu={cpu} uptime={read_file('/proc/uptime').strip()}\n{txt}\n", ser=ser)
     except Exception as e:
-        enqueue(f"\n### IRQSTACKERR cpu={cpu}: {e}\n", ser=True)
+        enqueue(f"\n### IRQSTACKERR cpu={cpu}: {e}\n", ser=ser)
 
 def dump_vmcheck():
     enqueue(f"\n### VMCHECK uptime={read_file('/proc/uptime').strip()}\n{read_file('/proc/m2091_vmcheck')}\n", ser=True)
@@ -132,10 +221,10 @@ def find_tasks_on_cpu(cpu):
         except Exception: pass
     return out
 
-def dump_tasks(cpu):
+def dump_tasks(cpu, ser=True):
     try:
         ts = find_tasks_on_cpu(cpu)
-        enqueue(f"\n### RTASKS cpu={cpu} count={len(ts)} {ts[:20]}\n", ser=True)
+        enqueue(f"\n### RTASKS cpu={cpu} count={len(ts)} {ts[:20]}\n", ser=ser)
         seen = set()
         for pid, tid, comm in ts[:8]:
             if comm in seen: continue
@@ -149,11 +238,11 @@ def dump_tasks(cpu):
                         if not b: break
                         chunks.append(b)
                 finally: os.close(fd)
-                enqueue(f"\n### TASKSTACK tid={tid} pid={pid} comm={comm} cpu={cpu}\n" + b''.join(chunks).decode('utf-8', 'replace'), ser=True)
+                enqueue(f"\n### TASKSTACK tid={tid} pid={pid} comm={comm} cpu={cpu}\n" + b''.join(chunks).decode('utf-8', 'replace'), ser=ser)
             except Exception as e:
-                enqueue(f"TASKSTACKERR {tid} {comm}: {e}\n", ser=True)
+                enqueue(f"TASKSTACKERR {tid} {comm}: {e}\n", ser=ser)
     except Exception as e:
-        enqueue(f"RTASKSERR {e}\n", ser=True)
+        enqueue(f"RTASKSERR {e}\n", ser=ser)
 
 def do_pretrigger(payload, key):
     if not try_lock('m2091-pre-' + key): return
@@ -170,22 +259,28 @@ def do_stall(cpus, key):
     dump_vmcheck(); dump_irqinfo()
 
 def main():
-    pin(); init_tty()
+    pin(); init_tty(); init_hb()
     threading.Thread(target=sender, daemon=True).start()
+    threading.Thread(target=ser_worker, daemon=True).start()
+    threading.Thread(target=peer_worker, daemon=True).start()
+    threading.Thread(target=hb_thread, daemon=True).start()
     enqueue(f"\n=== irqwatch2 start cpu={CPU} {time.strftime('%Y-%m-%d %H:%M:%S')} tty={'ok' if tty_fd else 'no'} ===\n")
-    kfd = None; collecting = False; stall_cpus = set(); last_hb = 0
+    kfd = None; collecting = False; stall_cpus = set(); last_hb = 0; last_shb = 0; start = time.monotonic()
     cre = re.compile(r'(?m)^\s*(?:!|>\s*)?(\d+)-[^:]*:')
     while True:
-        now = time.time()
+        now = time.monotonic()
         if now - last_hb >= 2:
             last_hb = now
             enqueue(f"HB cpu={CPU} up={read_file('/proc/uptime').strip().split()[0]}\n")
+        if now - last_shb >= 5:
+            last_shb = now
+            serial_hb()
         if kfd is None:
             try: kfd = os.open('/dev/kmsg', os.O_RDONLY | os.O_NONBLOCK)
             except Exception:
                 time.sleep(1); continue
         try:
-            r, _, _ = select.select([kfd], [], [], 0.5)
+            r, _, _ = select.select([kfd], [], [], 0.1)
             if not r: continue
             data = os.read(kfd, 16384)
         except OSError as e:
