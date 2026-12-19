@@ -1,0 +1,12 @@
+[Unit]
+Description=Meizu m2091 VA DMIC capture routing
+After=systemd-udevd.service sound.target
+Wants=sound.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/m2091-mic-route.sh
+
+[Install]
+WantedBy=multi-user.target

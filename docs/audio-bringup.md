@@ -1,26 +1,45 @@
-# m2091 / SM8250 音频 bring-up 现状（2026-12-18）
+# m2091 / SM8250 音频 bring-up 现状（2026-12-20）
 
 ## 当前状态
 
-- `/proc/asound/cards`：`--- no soundcards ---`。
-- 启动日志：`platform 3370000.codec: deferred probe pending: va_macro: unable to get macro clock`。
-- 已加载：`snd_soc_lpass_va_macro`、`snd_soc_lpass_macro_common`、`snd_soc_core` 等；`va_macro` 在 DT 中默认启用，但其 `clocks` 来自 `&q6afecc`（ADSP/q6afe），当前 ADSP 节点 `status = "disabled"`，所以拿不到 `macro` clock。
-- 设备树中 `adsp`（`remoteproc@17300000`）、`rxmacro`、`txmacro`、`wsamacro`、`swr0/1/2` 均为 `disabled`；`sound` 节点存在但无可用 card。
+- ADSP/remoteproc 已运行，`va_macro` 和 `vamacro` 控件已出现，声卡为 card0 `CS35L41`。
+- 设备树已在 `&vamacro` 打开 VA macro，并补上：
+  - 1.8 V mic bias 稳压器（TLMM GPIO135，高有效）`m2091_vreg_va_micbias`；
+  - `dmic01_active` 与 LPI GPIO8/9 的 `m2091_dmic23_active`；
+  - `q6afedai` 的 `VA_CODEC_DMA_TX_0`（`dai@110`）；
+  - `sound` 的 `va-dai-link`（`VA Capture`）及 `VA DMIC0..3` -> `vdd-micb` 路由。
+- 已验证：`DMIC0`/`DMIC1` 左声道能录入非零信号，`DMIC2`~`DMIC5` 当前静音。
+- 曾出现过的 `q6asm_open_write failed` / `q6afe Unknown cmd 0x100f6` 是 PipeWire 探测播放/采集路径时的非致命错误，不影响录音输入源。
 
-## 固件
+## 录音路由与持久化
 
-- 手机 `modem` 分区（`/dev/sde4`，vfat，只读挂载点 `/mnt/modem`）的 `image/adsp.mdt` + `adsp.b00..b18` 是 stock ADSP 固件，共约 17 MiB。
-- 已复制到手机 `/lib/firmware/qcom/sm8250/`，未启用 ADSP，因此尚未被加载；复制本身不会发声。
-- `dsp` 分区（`/dev/sde9`，ext4）只有 ADSP/CDSP/SDSP 动态库（`adsp/*.so.1` 等），不是 remoteproc firmware。
+开机服务 `m2091-mic-route.service`（`scripts/systemd/`）等待 `VA DMIC MUX0` 控件出现后执行：
 
-## Stock DT 线索
+```sh
+amixer -c0 cset name='VA DEC0 MUX' VA_DMIC
+amixer -c0 cset name='VA DMIC MUX0' DMIC0
+amixer -c0 cset name='VA_AIF1_CAP Mixer DEC0' on
+amixer -c0 cset name='MultiMedia1 Mixer VA_CODEC_DMA_TX_0' on
+```
 
-- Stock 使用 Bolero：`qcom,bolero-codec`（rx/tx/wsa/va macros + SoundWire），`qcom,sm8250-asoc-snd-meizu-id0` 机器驱动。
-- 外放/听筒功放是两颗 **CS35L41**，挂在 `qupv3_se4_spi: spi@990000`（cs35l41@0/@1），SPI 控制；mainline 配置里 `CONFIG_SND_SOC_CS35L41_SPI` 目前未启用。
-- Stock DT 里能看到 `wcd938x_reset_*` pinctrl，但未发现独立的 WCD938x codec 节点；需要进一步确认实际音频拓扑后再接机器驱动。
+PipeWire 用户配置 `configs/pipewire/50-meizu-mic.conf` 暴露 ALSA capture source：
 
-## 下一步（需修改 DTB 并重启，尚未执行）
+- `node.name = "meizu-mic"`，`node.description = "Meizu Mic"`；
+- `api.alsa.path = "hw:0,0"`，`api.alsa.pcm.stream = capture`；
+- WirePlumber 状态中 `default.configured.audio.source=meizu-mic`。
 
-1. 在 `dts/sm8250-meizu-m2091.dts` 启用 `&adsp`（`firmware-name = "qcom/sm8250/adsp.mdt"`）及 LPASS macro/SoundWire 所需节点，重新编译 DTB。
-2. 重新打包 recovery image 并写入 `recovery` 分区前，先保留当前 `/dev/sda13` 备份；改完后重启验证 ADSP/rproc 与 `va_macro`。
-3. 再补 CS35L41 SPI 驱动/模块和机器驱动；所有测试前先把输出音量和功放静音，最多最小声。
+部署路径：
+
+| 仓库文件 | 手机路径 |
+| --- | --- |
+| `scripts/boot/m2091-mic-route.sh` | `/usr/local/sbin/m2091-mic-route.sh` |
+| `scripts/systemd/m2091-mic-route.service` | `/etc/systemd/system/m2091-mic-route.service` |
+| `configs/pipewire/50-meizu-mic.conf` | `/home/tang/.config/pipewire/pipewire.conf.d/50-meizu-mic.conf` |
+
+启用方式：`systemctl daemon-reload && systemctl enable --now m2091-mic-route.service`。
+
+## 验证
+
+- `wpctl status` 的 Sources 中 `Meizu Mic` 带 `*`，为默认输入源。
+- 重启后服务自动 active，`pw-record --rate=48000 --channels=1 --format=s16` 可录到非零信号。
+- 单声道 `DMIC0` 可用；如需立体声/其他麦克风，需另配 decimator 路由。
