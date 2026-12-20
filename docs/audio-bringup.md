@@ -43,3 +43,22 @@ PipeWire 用户配置 `configs/pipewire/50-meizu-mic.conf` 暴露 ALSA capture s
 - `wpctl status` 的 Sources 中 `Meizu Mic` 带 `*`，为默认输入源。
 - 重启后服务自动 active，`pw-record --rate=48000 --channels=1 --format=s16` 可录到非零信号。
 - 单声道 `DMIC0` 可用；如需立体声/其他麦克风，需另配 decimator 路由。
+
+## 扬声器回放（2026-12-20 已打通）
+
+硬件链路：ADSP/ADM → `PRI_MI2S_RX`（SD1 / gpio140）→ CS35L41 ×2（spi4.0/4.1）→ 扬声器。
+
+遇到并解决的两个问题：
+
+1. **MultiMedia1 被麦克风采集占用**：PipeWire 默认输出原为 `hw:0,0`（MultiMedia1），与 `VA_CODEC_DMA_TX_0` 采集冲突，回放时 q6asm 报 `Audio Client already active`，甚至触发 `snd_pcm_period_elapsed` 内核 Oops，把 DSP 卡死。现在用 `configs/wireplumber/51-meizu-audio.conf` 禁用 `pro-output-0`、`pro-output-2` 和普通采集节点，只保留 `Pro 1`（`hw:0,1` / MultiMedia2）为默认输出；开机脚本同时保持 `PRI_MI2S_RX Audio Mixer MultiMedia1 off`、`MultiMedia2 on`。
+2. **PipeWire 以 8ch S24_LE 打开 `hw:0,1`，功放链路不出声**：直通 `aplay -D hw:0,1`（S16_LE 2ch）正常，但 PipeWire 协商为 8ch/S24_LE 后无声。现在由 `configs/alsa/asound.conf` 定义 `pcm.meizu_spk`（ALSA plug 强制转成 `S16_LE / 2ch / 48000`），并让 WirePlumber 输出节点使用 `api.alsa.path = "meizu_spk"`，同时固定 `audio.channels=2`、`audio.position=FL,FR`、`audio.format=S16_LE`、`audio.rate=48000`。
+
+部署路径：
+
+| 仓库文件 | 手机路径 |
+| --- | --- |
+| `configs/wireplumber/51-meizu-audio.conf` | `/home/tang/.config/wireplumber/wireplumber.conf.d/51-meizu-audio.conf` |
+| `configs/alsa/asound.conf` | `/etc/asound.conf` |
+| `scripts/boot/m2091-mic-route.sh`（已含回放路由与音量） | `/usr/local/sbin/m2091-mic-route.sh` |
+
+验证：重启后 `wpctl status` 只有一个 Sink `Built-in Audio Pro 1`；`pw-play` 播放 440Hz 时，手机麦克风录到约 6300 幅度的清晰 440Hz 正弦，`dmesg` 无 Oops / 超时；浏览器外放已确认有声。
