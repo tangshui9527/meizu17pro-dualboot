@@ -50,15 +50,17 @@ PipeWire 用户配置 `configs/pipewire/50-meizu-mic.conf` 暴露 ALSA capture s
 
 遇到并解决的两个问题：
 
-1. **MultiMedia1 被麦克风采集占用**：PipeWire 默认输出原为 `hw:0,0`（MultiMedia1），与 `VA_CODEC_DMA_TX_0` 采集冲突，回放时 q6asm 报 `Audio Client already active`，甚至触发 `snd_pcm_period_elapsed` 内核 Oops，把 DSP 卡死。现在用 `configs/wireplumber/51-meizu-audio.conf` 禁用 `pro-output-0`、`pro-output-2` 和普通采集节点，只保留 `Pro 1`（`hw:0,1` / MultiMedia2）为默认输出；开机脚本同时保持 `PRI_MI2S_RX Audio Mixer MultiMedia1 off`、`MultiMedia2 on`。
-2. **PipeWire 以 8ch S24_LE 打开 `hw:0,1`，功放链路不出声**：直通 `aplay -D hw:0,1`（S16_LE 2ch）正常，但 PipeWire 协商为 8ch/S24_LE 后无声。现在由 `configs/alsa/asound.conf` 定义 `pcm.meizu_spk`（ALSA plug 强制转成 `S16_LE / 2ch / 48000`），并让 WirePlumber 输出节点使用 `api.alsa.path = "meizu_spk"`，同时固定 `audio.channels=2`、`audio.position=FL,FR`、`audio.format=S16_LE`、`audio.rate=48000`。
+1. **MultiMedia1 被麦克风采集占用**：PipeWire 默认输出原为 `hw:0,0`（MultiMedia1），与 `VA_CODEC_DMA_TX_0` 采集冲突，回放时 q6asm 报 `Audio Client already active`，甚至触发 `snd_pcm_period_elapsed` 内核 Oops，把 DSP 卡死。现在由 `configs/wireplumber/51-meizu-audio.conf` 直接禁用整张 ALSA 卡在 WirePlumber 里的 ACP 探测，避免每次开机 ACP 逐个打开 MultiMedia1/2/3 产生 60 条 `q6asm_dai_prepare: stream reg failed -22` / `q6adm` 报错；真正的输出/输入由显式 PipeWire ALSA adapter 提供。
+2. **PipeWire 以 8ch S24_LE 打开 `hw:0,1`，功放链路不出声**：直通 `aplay -D hw:0,1`（S16_LE 2ch）正常，但 PipeWire 协商为 8ch/S24_LE 后无声。现在由 `configs/alsa/asound.conf` 定义 `pcm.meizu_spk`（ALSA plug 强制转成 `S16_LE / 2ch / 48000`），并由 `configs/pipewire/50-meizu-spk.conf` 创建唯一的 `meizu-spk` sink（`api.alsa.path = "meizu_spk"`，2ch S16_LE 48000）；输入仍由 `configs/pipewire/50-meizu-mic.conf` 创建 `meizu-mic` source。
 
 部署路径：
 
 | 仓库文件 | 手机路径 |
 | --- | --- |
 | `configs/wireplumber/51-meizu-audio.conf` | `/home/tang/.config/wireplumber/wireplumber.conf.d/51-meizu-audio.conf` |
+| `configs/pipewire/50-meizu-spk.conf` | `/home/tang/.config/pipewire/pipewire.conf.d/50-meizu-spk.conf` |
+| `configs/pipewire/50-meizu-mic.conf` | `/home/tang/.config/pipewire/pipewire.conf.d/50-meizu-mic.conf` |
 | `configs/alsa/asound.conf` | `/etc/asound.conf` |
 | `scripts/boot/m2091-mic-route.sh`（已含回放路由与音量） | `/usr/local/sbin/m2091-mic-route.sh` |
 
-验证：重启后 `wpctl status` 只有一个 Sink `Built-in Audio Pro 1`；`pw-play` 播放 440Hz 时，手机麦克风录到约 6300 幅度的清晰 440Hz 正弦，`dmesg` 无 Oops / 超时；浏览器外放已确认有声。
+验证：`wpctl status` 只有一个 Sink `meizu-spk` 和一个 Source `meizu-mic`，均为默认设备；零音量打开 sink 后 `dmesg` 不再新增 `q6asm`/`q6adm` 报错；浏览器外放和麦克风录音已分别实测可用。

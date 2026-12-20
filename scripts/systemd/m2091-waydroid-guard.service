@@ -3,5 +3,5 @@ Description=m2091 Waydroid service-level guard
 
 [Service]
 Type=oneshot
-KillMode=none
+KillMode=mixed
 ExecStart=/usr/local/sbin/m2091-waydroid-guard.sh

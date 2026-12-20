@@ -1,0 +1,13 @@
+[Unit]
+Description=Restore fake clock after RTC driver probe
+After=local-fs.target
+Before=multi-user.target display-manager.service vdisplay.service
+ConditionPathExists=/etc/fake-hwclock.data
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/fake-hwclock load
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target
