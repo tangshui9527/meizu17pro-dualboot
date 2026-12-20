@@ -1,7 +1,7 @@
 [Unit]
 Description=Meizu m2091 VA DMIC capture routing
-After=systemd-udevd.service sound.target
-Wants=sound.target
+After=systemd-udevd.service sound.target m2091-audio-init.service
+Wants=sound.target m2091-audio-init.service
 
 [Service]
 Type=oneshot

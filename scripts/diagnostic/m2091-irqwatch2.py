@@ -5,6 +5,7 @@ CPU = int(sys.argv[1]) if len(sys.argv) > 1 else 0
 HOSTS = [("172.16.42.2", 23458), ("192.168.31.88", 23458)]
 TTY = "/dev/ttyGS0"
 LOCAL_LOG = "/var/tmp/m2091-irqwatch-local.log"
+LOCAL_LOG_MAX = 32 * 1024 * 1024
 q = queue.Queue(maxsize=30000)
 sq = queue.Queue(maxsize=500)
 peer_q = queue.Queue(maxsize=100)
@@ -83,6 +84,11 @@ def local_log(s):
     try:
         if not (s.lstrip().startswith('###') or s.lstrip().startswith('===') or s.lstrip().startswith('KMSG') or 'PEERSTALL' in s or 'STALLDUMP' in s or 'PRETRIGGER' in s):
             return
+        try:
+            if os.path.getsize(LOCAL_LOG) > LOCAL_LOG_MAX:
+                os.replace(LOCAL_LOG, LOCAL_LOG + ".1")
+        except OSError:
+            pass
         fd = os.open(LOCAL_LOG, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o644)
         try:
             os.write(fd, s.encode('utf-8', 'replace'))
@@ -177,10 +183,14 @@ def hb_thread():
                 try:
                     val = float(open(hb_path(c)).read().strip())
                     age = now - val
+                except FileNotFoundError:
+                    # No irqwatch instance is running on that CPU; don't treat
+                    # a missing heartbeat file as a hung CPU.
+                    continue
                 except Exception:
                     age = 9999.0
-                if age < 0.8: continue
-                key = f'{c}-{int(now // 10)}'
+                if age < 3.0: continue
+                key = f'{c}-{int(now // 30)}'
                 if not try_lock(f'm2091-peer-{key}'): continue
                 try: peer_q.put_nowait((c, age))
                 except queue.Full: pass
@@ -260,6 +270,10 @@ def do_stall(cpus, key):
 
 def main():
     pin(); init_tty(); init_hb()
+    if CPU == 0:
+        for p in glob.glob('/dev/shm/m2091-peer-*'):
+            try: os.unlink(p)
+            except OSError: pass
     threading.Thread(target=sender, daemon=True).start()
     threading.Thread(target=ser_worker, daemon=True).start()
     threading.Thread(target=peer_worker, daemon=True).start()

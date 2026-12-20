@@ -13,6 +13,12 @@ while [ "$i" -lt 150 ]; do
     sleep 0.2
 done
 
+if ! amixer -c0 cget name='VA DMIC MUX0' >/dev/null 2>&1; then
+    echo "m2091-mic-route: VA DMIC MUX0 control not found after wait" >&2
+    exit 1
+fi
+
+echo "m2091-mic-route: configuring VA DMIC0 capture and MultiMedia2 playback"
 # Capture: VA DMIC0 -> VA codec -> MultiMedia1
 amixer -c0 cset name='VA DEC0 MUX' VA_DMIC >/dev/null 2>&1 || true
 amixer -c0 cset name='VA DMIC MUX0' DMIC0 >/dev/null 2>&1 || true
@@ -27,3 +33,4 @@ amixer -c0 cset name='SpeakerRight Digital PCM Volume' 760 >/dev/null 2>&1 || tr
 amixer -c0 cset name='SpeakerLeft Analog PCM Volume' 4 >/dev/null 2>&1 || true
 amixer -c0 cset name='SpeakerRight Analog PCM Volume' 4 >/dev/null 2>&1 || true
 alsactl store >/dev/null 2>&1 || true
+echo "m2091-mic-route: routing applied and ALSA state stored"
