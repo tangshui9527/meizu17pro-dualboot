@@ -50,3 +50,16 @@ v7.3.8 `msm_drv.h: timeout_to_jiffies()` 拿传入的 `drm_msm_timespec` 与 `kt
 - `DISPLAY=:99 glxinfo -B` 实测：`OpenGL renderer string: FD650`、`Accelerated: yes`；`xrandr` 为 DSI-1 `1080x2340`。
 - 配置：`configs/xorg-m2091-gpu.conf`、`scripts/boot/start-vdisplay`、`scripts/systemd/vdisplay.service`；原 dummy 配置备份在手机 `/etc/X11/xorg.conf.d/10-headless.conf.dummy.bak`。
 - 验证命令：`DISPLAY=:99 glxinfo -B`、`DISPLAY=:99 xrandr`、`systemctl is-active vdisplay rd-server`。
+
+## 2026-12-23 复测：glamor 仍不稳定（已回退 AccelMethod=none）
+
+- 单 DRM 卡（`separate_gpu_kms=0`）+ `AccelMethod=glamor` 下，普通 GL 应用在 800x600 及以上会稳定触发
+  `adreno: UCHE | Out of bounds access` + `gpu fault ring 0 ... status 00800005` + `hangcheck recover`，
+  最终导致 Xorg 画面花屏/面板错位；环境变量 `FD_MESA_DEBUG=nobin` 或 `sysmem` 只能避免纯 offscreen GL
+  fault，Xorg glamor 自身画 `xmessage` 仍会触发 UCHE OOB（`AccelMethod=none` 下无 fault）。
+- 已临时升级 Mesa `26.1.6-1~bpo13+1`（trixie-backports）复测，默认路径仍复现同样的 UCHE OOB，
+  随后已降级回 trixie 的 `25.0.7-2+deb13u1` 并移除 backports 源。
+- 当前正常配置：`/etc/modprobe.d/msm.conf` → `separate_gpu_kms=0`，`/usr/local/bin/start-vdisplay` →
+  `accel=none`，`/etc/environment` 不设置 `FD_MESA_DEBUG`。桌面/截图/XFCE 面板正常。
+- 结论：Adreno 650 简单 ioctl/GLES 冒烟可用，但 Xorg glamor 仍需从内核 a6xx GMEM/binning 或 Mesa
+  freedreno 上游继续定位，暂不作为默认桌面加速。备份：`/root/backup-combined-20261223/start-vdisplay.none-final`。

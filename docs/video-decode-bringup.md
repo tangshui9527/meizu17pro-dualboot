@@ -77,3 +77,16 @@ gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-x scrot`.
   `/dev/video0` decode runs 88 frames with no SMMU faults.
 - TODO: dtb `video_mem` move to 0x89b00000+0x500000 (and slpi_mem shrink),
   crash-log analysis report, encoder (`/dev/video1`) smoke test.
+
+## 2026-12-23 复验（当前镜像）
+
+- 重新安装用户态工具：`gstreamer1.0-tools gstreamer1.0-plugins-base
+  gstreamer1.0-plugins-good gstreamer1.0-plugins-bad v4l-utils`（`--no-install-recommends`）。
+- 用 ffmpeg 重新生成 640x360 High profile / 1 s 测试片 `/var/tmp/h264test.264`（98 KB），
+  运行：`gst-launch-1.0 -e filesrc location=/var/tmp/h264test.264 ! h264parse ! v4l2h264dec !
+  video/x-raw,format=NV12 ! fakesink sync=false`。
+- 结果：约 34 ms 干净 EOS，`/dev/video0`（qcom-iris-decoder）完成硬解，dmesg 仅 1 条已知 cosmetic
+  `qcom-iris ... error in ftb done`，0 条 SMMU fault。当前 XFCE 真实屏为 `:98`，可见播放把文档里的
+  `:99` 换成 `:98`。
+- VA-API：Debian trixie arm64 的 Mesa 不提供 `msm_drv_video.so`，`vainfo` 无法初始化；本机实际可用路径是
+  **V4L2 stateful（qcom-iris / v4l2h264dec）**，不是 VA-API。浏览器若走 V4L2 可硬解，走 VA-API 则不会。

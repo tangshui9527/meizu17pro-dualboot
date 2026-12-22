@@ -30,6 +30,12 @@
 #define FG_RESTART		0x4048
 #define FG_RESTART_GO_BIT	BIT(0)
 
+/* Design values; matches the Meizu 17 Pro 4500 mAh / 17.4 Wh battery. */
+#define FG_DESIGN_CAPACITY_UAH	4500000
+#define FG_DESIGN_ENERGY_UWH	17400000
+#define FG_VOLTAGE_MAX_DESIGN_UV	4450000
+#define FG_VOLTAGE_MIN_DESIGN_UV	3400000
+
 #define FG_BATT_TEMP_LSB	0x4150
 #define FG_BATT_TEMP_MSB	0x4151
 #define FG_VBATT_LSB		0x41A0
@@ -176,7 +182,12 @@ static int fg_get_current(struct fg_chip *fg, int *val)
 	if (rc)
 		return rc;
 	s = sign_extend32(raw, 15);
-	*val = div_s64((s64)s * FG_CURR_NUMR, FG_CURR_DENR);
+	/*
+	 * The FG IBATT register is negative while charging on this device.
+	 * Report the standard power_supply convention: positive = charging,
+	 * negative = discharging (upower and the status fallback rely on it).
+	 */
+	*val = -div_s64((s64)s * FG_CURR_NUMR, FG_CURR_DENR);
 	return 0;
 }
 
@@ -368,6 +379,29 @@ static int fg_get_property(struct power_supply *psy,
 	case POWER_SUPPLY_PROP_HEALTH:
 		val->intval = POWER_SUPPLY_HEALTH_GOOD;
 		return 0;
+	case POWER_SUPPLY_PROP_CHARGE_FULL_DESIGN:
+	case POWER_SUPPLY_PROP_CHARGE_FULL:
+		val->intval = FG_DESIGN_CAPACITY_UAH;
+		return 0;
+	case POWER_SUPPLY_PROP_ENERGY_FULL_DESIGN:
+	case POWER_SUPPLY_PROP_ENERGY_FULL:
+		val->intval = FG_DESIGN_ENERGY_UWH;
+		return 0;
+	case POWER_SUPPLY_PROP_CHARGE_NOW:
+	case POWER_SUPPLY_PROP_ENERGY_NOW: {
+		int soc, rc = fg_get_capacity(fg, &soc);
+		if (rc)
+			return rc;
+		val->intval = (int)((s64)(psp == POWER_SUPPLY_PROP_CHARGE_NOW ?
+			FG_DESIGN_CAPACITY_UAH : FG_DESIGN_ENERGY_UWH) * soc / 100);
+		return 0;
+	}
+	case POWER_SUPPLY_PROP_VOLTAGE_MAX_DESIGN:
+		val->intval = FG_VOLTAGE_MAX_DESIGN_UV;
+		return 0;
+	case POWER_SUPPLY_PROP_VOLTAGE_MIN_DESIGN:
+		val->intval = FG_VOLTAGE_MIN_DESIGN_UV;
+		return 0;
 	default:
 		return -EINVAL;
 	}
@@ -382,6 +416,14 @@ static const enum power_supply_property fg_props[] = {
 	POWER_SUPPLY_PROP_TEMP,
 	POWER_SUPPLY_PROP_TECHNOLOGY,
 	POWER_SUPPLY_PROP_HEALTH,
+	POWER_SUPPLY_PROP_CHARGE_FULL_DESIGN,
+	POWER_SUPPLY_PROP_CHARGE_FULL,
+	POWER_SUPPLY_PROP_CHARGE_NOW,
+	POWER_SUPPLY_PROP_ENERGY_FULL_DESIGN,
+	POWER_SUPPLY_PROP_ENERGY_FULL,
+	POWER_SUPPLY_PROP_ENERGY_NOW,
+	POWER_SUPPLY_PROP_VOLTAGE_MAX_DESIGN,
+	POWER_SUPPLY_PROP_VOLTAGE_MIN_DESIGN,
 };
 
 static const struct power_supply_desc fg_desc = {

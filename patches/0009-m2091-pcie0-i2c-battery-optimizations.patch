@@ -1,0 +1,92 @@
+m2091: PCIe0 supplies, I2C autosuspend, battery design values and current sign
+
+- i2c-qcom-geni: raise runtime autosuspend delay to 600 s to avoid SM8250 touch/I2C stalls.
+- qcom_fg_gen4: expose 4500 mAh / 17.4 Wh design values and charge/energy properties.
+- qcom_fg_gen4: invert IBATT sign to standard power_supply convention (positive = charging), fixing upower state.
+
+--- a/drivers/i2c/busses/i2c-qcom-geni.c
++++ b/drivers/i2c/busses/i2c-qcom-geni.c
+@@ -74,7 +74,7 @@
+ #define DM_I2C_CB_ERR		((BIT(ADDR_NACK) | BIT(BUS_PROTO) | BIT(ARB_LOST)) \
+ 									<< 5)
+ 
+-#define I2C_AUTO_SUSPEND_DELAY	250
++#define I2C_AUTO_SUSPEND_DELAY	600000 /* avoid I2C autosuspend stalls on SM8250 */
+ #define PACKING_BYTES_PW	4
+ 
+ #define ABORT_TIMEOUT		HZ
+--- a/drivers/power/supply/qcom_fg_gen4.c
++++ b/drivers/power/supply/qcom_fg_gen4.c
+@@ -30,6 +30,12 @@
+ #define FG_RESTART		0x4048
+ #define FG_RESTART_GO_BIT	BIT(0)
+ 
++/* Design values; matches the Meizu 17 Pro 4500 mAh / 17.4 Wh battery. */
++#define FG_DESIGN_CAPACITY_UAH	4500000
++#define FG_DESIGN_ENERGY_UWH	17400000
++#define FG_VOLTAGE_MAX_DESIGN_UV	4450000
++#define FG_VOLTAGE_MIN_DESIGN_UV	3400000
++
+ #define FG_BATT_TEMP_LSB	0x4150
+ #define FG_BATT_TEMP_MSB	0x4151
+ #define FG_VBATT_LSB		0x41A0
+@@ -176,7 +182,12 @@
+ 	if (rc)
+ 		return rc;
+ 	s = sign_extend32(raw, 15);
+-	*val = div_s64((s64)s * FG_CURR_NUMR, FG_CURR_DENR);
++	/*
++	 * The FG IBATT register is negative while charging on this device.
++	 * Report the standard power_supply convention: positive = charging,
++	 * negative = discharging (upower and the status fallback rely on it).
++	 */
++	*val = -div_s64((s64)s * FG_CURR_NUMR, FG_CURR_DENR);
+ 	return 0;
+ }
+ 
+@@ -367,7 +378,30 @@
+ 		return 0;
+ 	case POWER_SUPPLY_PROP_HEALTH:
+ 		val->intval = POWER_SUPPLY_HEALTH_GOOD;
++		return 0;
++	case POWER_SUPPLY_PROP_CHARGE_FULL_DESIGN:
++	case POWER_SUPPLY_PROP_CHARGE_FULL:
++		val->intval = FG_DESIGN_CAPACITY_UAH;
++		return 0;
++	case POWER_SUPPLY_PROP_ENERGY_FULL_DESIGN:
++	case POWER_SUPPLY_PROP_ENERGY_FULL:
++		val->intval = FG_DESIGN_ENERGY_UWH;
++		return 0;
++	case POWER_SUPPLY_PROP_CHARGE_NOW:
++	case POWER_SUPPLY_PROP_ENERGY_NOW: {
++		int soc, rc = fg_get_capacity(fg, &soc);
++		if (rc)
++			return rc;
++		val->intval = (int)((s64)(psp == POWER_SUPPLY_PROP_CHARGE_NOW ?
++			FG_DESIGN_CAPACITY_UAH : FG_DESIGN_ENERGY_UWH) * soc / 100);
+ 		return 0;
++	}
++	case POWER_SUPPLY_PROP_VOLTAGE_MAX_DESIGN:
++		val->intval = FG_VOLTAGE_MAX_DESIGN_UV;
++		return 0;
++	case POWER_SUPPLY_PROP_VOLTAGE_MIN_DESIGN:
++		val->intval = FG_VOLTAGE_MIN_DESIGN_UV;
++		return 0;
+ 	default:
+ 		return -EINVAL;
+ 	}
+@@ -382,6 +416,14 @@
+ 	POWER_SUPPLY_PROP_TEMP,
+ 	POWER_SUPPLY_PROP_TECHNOLOGY,
+ 	POWER_SUPPLY_PROP_HEALTH,
++	POWER_SUPPLY_PROP_CHARGE_FULL_DESIGN,
++	POWER_SUPPLY_PROP_CHARGE_FULL,
++	POWER_SUPPLY_PROP_CHARGE_NOW,
++	POWER_SUPPLY_PROP_ENERGY_FULL_DESIGN,
++	POWER_SUPPLY_PROP_ENERGY_FULL,
++	POWER_SUPPLY_PROP_ENERGY_NOW,
++	POWER_SUPPLY_PROP_VOLTAGE_MAX_DESIGN,
++	POWER_SUPPLY_PROP_VOLTAGE_MIN_DESIGN,
+ };
+ 
+ static const struct power_supply_desc fg_desc = {
