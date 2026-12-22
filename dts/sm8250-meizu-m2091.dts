@@ -1010,6 +1010,7 @@
 
 &mdss_dsi0 {
 	status = "okay";
+	vdda-supply = <&vreg_l9a_1p2>;
 
 	panel@0 {
 		compatible = "meizu,m2091-amoled";
@@ -1038,7 +1039,7 @@
 
 &mdss_dsi0_phy {
 	status = "okay";
-	vdds-supply = <&vreg_l6a_1p2>;
+	vdds-supply = <&vreg_l5a_0p88>;
 };
 
 /* PM8150B ADC channels used by the charger driver and battery debug. */
