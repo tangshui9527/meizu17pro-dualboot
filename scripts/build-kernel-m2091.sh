@@ -69,6 +69,12 @@ fi
 if ! grep -q "m2091 experiment A" drivers/gpu/drm/msm/adreno/a6xx_gpu.c; then
     patch -p1 < "$REPO_DIR/patches/0003-a6xx-skip-secvid-trust-cntl.patch"
 fi
+# m2091 GPU zap shader: load into dynamically allocated coherent memory
+# (the upstream gpu_mem carveout at 0x8681a000 hangs TZ) and fall back safely
+# if PAS auth fails, so a failed attempt never bricks the boot.
+if ! grep -q "m2091_zap_dyn" drivers/gpu/drm/msm/adreno/adreno_gpu.c; then
+    patch -p1 < "$REPO_DIR/patches/0010-m2091-gpu-zap-dynamic-dma.patch"
+fi
 # Touch (Synaptics S3706B via rmi4 + GPI DMA), Meizu m2091 DSI panel driver,
 # and PM8150B FG gen4 / SMB5 charger (bypass charging) drivers.
 if [ ! -f drivers/gpu/drm/panel/panel-meizu-m2091.c ]; then

@@ -603,15 +603,14 @@
 };
 
 /*
- * EXPERIMENT: disable the zap-shader node so a6xx_gpu takes the
- * "-ENODEV -> SECVID_TRUST_CNTL" fallback path instead of calling
- * TrustZone PAS (qcom_pas_init_image/auth_and_reset hangs the whole
- * system on this device right after "loaded qcom/a650_zap.mdt").
- * With no available zap-shader child, hw_init falls back to writing
- * RBBM_SECVID_TRUST_CNTL = 0 manually (mainline's old non-zap path).
+ * Enable the signed zap shader (Flyme vendor firmware a650_zap.*).  The
+ * upstream DT gpu_mem carveout at 0x8681a000 makes this device's TZ hang in
+ * PAS auth_and_reset; patch 0010 loads the same firmware into dynamically
+ * allocated coherent memory instead (m2091_zap_dyn=1) and, if auth still
+ * fails, continues safely without switching secure mode.
  */
 &gpu_zap_shader {
-	status = "disabled";
+	status = "okay";
 };
 
 /*
