@@ -1,0 +1,50 @@
+name: Fast rebuild msm.ko (zap dma fix)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  msm:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Install cross compiler
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq gcc-aarch64-linux-gnu make bc bison flex libssl-dev
+          aarch64-linux-gnu-gcc --version | head -1
+
+      - name: Download previous full build artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download 51163291388 --repo "${{ github.repository }}" --name linux-m2091-12 --dir /tmp/prev
+          B=/tmp/prev/linux-m2091-12/kernel/modules/lib/modules/7.3.8-dirty/build
+          ls -ld "$B"
+          ls -lh "$B/drivers/gpu/drm/msm/msm.ko"
+
+      - name: Patch adreno_gpu.c and build msm.ko only
+        run: |
+          set -eux
+          B=/tmp/prev/linux-m2091-12/kernel/modules/lib/modules/7.3.8-dirty/build
+          cp /tmp/prev/linux-m2091-12/kernel/kernel.config "$B/.config"
+          python3 - "$B" <<'PY'
+          import sys, pathlib
+          b = pathlib.Path(sys.argv[1])
+          f = b / 'drivers/gpu/drm/msm/adreno/adreno_gpu.c'
+          s = f.read_text()
+          old = '\t\tmem_phys = virt_to_phys(mem_region);'
+          new = '\t\tmem_phys = dyn_dma;'
+          assert old in s, 'pattern not found'
+          f.write_text(s.replace(old, new, 1))
+          print('patched adreno_gpu.c')
+          PY
+          make -C "$B" ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- olddefconfig
+          make -C "$B" -j2 ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- modules_prepare
+          make -C "$B" -j2 ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- M=drivers/gpu/drm/msm modules
+          ls -lh "$B/drivers/gpu/drm/msm/msm.ko"
+          strings "$B/drivers/gpu/drm/msm/msm.ko" | grep -E "zap region phys|m2091_zap_dyn" | head -3
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: msm-zap-dmafix
+          path: /tmp/prev/linux-m2091-12/kernel/modules/lib/modules/7.3.8-dirty/build/drivers/gpu/drm/msm/msm.ko
