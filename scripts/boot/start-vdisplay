@@ -1,29 +1,72 @@
 #!/bin/sh
-# Start Xorg on display :99 as root (needed for KMS/VT access), then run
-# the XFCE session as the unprivileged user tang. GPU rendering uses Adreno 650.
-export DISPLAY=:99
+# XFCE desktop on the REAL DSI panel (Xorg :98), default landscape 2340x1080.
+# Touch is enabled. XFCE runs on :98; DPMS timeouts are 0 and screen-off is
+# done by the power-key helper using backlight only (no DPMS modeset).
+export DISPLAY=:98
 export XDG_RUNTIME_DIR=/run/user/1000
+
 if [ ! -d "$XDG_RUNTIME_DIR" ]; then
     echo "XDG_RUNTIME_DIR $XDG_RUNTIME_DIR missing" >&2
     exit 1
 fi
-if ! pgrep -f "Xorg :99" >/dev/null 2>&1; then
-    rm -f /tmp/.X99-lock /tmp/.X11-unix/X99
-    /usr/lib/xorg/Xorg :99 -config /etc/X11/xorg.conf.d/10-headless.conf -nolisten tcp -ac >/tmp/xorg99.log 2>&1 &
-    sleep 2
+
+# Wait until msm/panel created the DSI display card (combined or separate KMS).
+card=""
+i=0
+while [ -z "$card" ] && [ "$i" -lt 50 ]; do
+    for d in /sys/class/drm/card*-DSI-1; do
+        [ -e "$d" ] || continue
+        card=$(basename "$d"); card=${card%%-*}
+        break
+    done
+    [ -n "$card" ] || sleep 0.2
+    i=$((i + 1))
+done
+if [ -z "$card" ]; then
+    echo "no DSI display card found" >&2
+    exit 1
 fi
-exec runuser -u tang -- env DISPLAY=:99 XDG_RUNTIME_DIR=/run/user/1000 dbus-run-session -- sh -c '
-if ! pgrep -x pipewire >/dev/null 2>&1; then
-    pipewire >/tmp/pipewire.log 2>&1 &
-    sleep 1
+sep=$(cat /sys/module/msm/parameters/separate_gpu_kms 2>/dev/null || echo Y)
+accel=glamor
+sed -e "s|/dev/dri/card[0-9]*|/dev/dri/$card|" \
+    -e "s|Option \"AccelMethod\" \"[a-zA-Z]*\"|Option \"AccelMethod\" \"$accel\"|" \
+    /etc/X11/xorg-real.conf > /run/m2091-xorg.conf
+echo "m2091 display: card=$card accel=$accel separate_gpu_kms=$sep" > /run/m2091-display.log
+
+if [ ! -S /tmp/.X11-unix/X98 ]; then
+    rm -f /tmp/.X98-lock /tmp/.X11-unix/X98
+    # -noreset: avoid Xorg resetting screen/input on every short xrandr/xset
+    # client disconnect during session startup (caused boot screen flicker).
+    /usr/lib/xorg/Xorg :98 -config /run/m2091-xorg.conf -nolisten tcp -ac -noreset >/tmp/xorg98.log 2>&1 &
+    i=0
+    while [ ! -S /tmp/.X11-unix/X98 ] && [ "$i" -lt 50 ]; do
+        sleep 0.2
+        i=$((i + 1))
+    done
+    if [ ! -S /tmp/.X11-unix/X98 ]; then
+        echo "Xorg :98 socket did not appear" >&2
+        exit 1
+    fi
 fi
-if ! pgrep -x pipewire-pulse >/dev/null 2>&1; then
-    pipewire-pulse >/tmp/pipewire-pulse.log 2>&1 &
-    sleep 1
+
+# Default landscape 2340x1080 (rotate left) BEFORE turning brightness up, so
+# the initial portrait modeset stays dim and is not visible at boot.
+xrandr -display :98 --output DSI-1 --rotate left >/dev/null 2>&1 || true
+
+# m2091 boot brightness default: kernel default 51 is almost invisible
+B=/sys/class/backlight/meizu-m2091-backlight
+if [ -r "$B/brightness" ]; then
+    cur=$(cat "$B/brightness" 2>/dev/null || echo 0)
+    if [ "$cur" -le 51 ] 2>/dev/null; then
+        echo 512 > "$B/brightness" 2>/dev/null || true
+    fi
 fi
-if ! pgrep -x wireplumber >/dev/null 2>&1; then
-    wireplumber >/tmp/wireplumber.log 2>&1 &
-    sleep 1
-fi
+[ -e /run/m2091-brightness ] || echo 512 > /run/m2091-brightness
+
+# No screensaver blanking and no automatic DPMS timeout; touch enabled.
+exec runuser -u tang -- env DISPLAY=:98 XDG_RUNTIME_DIR=/run/user/1000 HOME=/home/tang USER=tang LOGNAME=tang PATH=/usr/local/bin:/usr/bin:/bin DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus sh -c "
+systemctl --user start pipewire.socket pipewire.service wireplumber.service pipewire-pulse.socket pipewire-pulse.service >/dev/null 2>&1 || true
+xset s off >/dev/null 2>&1 || true
+xset dpms 0 0 0 >/dev/null 2>&1 || true
 exec startxfce4
-'
+"

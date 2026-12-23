@@ -1,6 +1,6 @@
 # Adreno 650 (a650) 主线 GPU bring-up 记录 — m2091 / SM8250 / Linux 7.3.8
 
-状态：**已跑通**（2026-12-17，冷启动自动加载后实测）
+状态：**已跑通，Xorg glamor GPU 加速成功**（2026-12-23 实测；内核 zap 动态 DMA 修复）
 
 ## 结论
 
@@ -63,3 +63,22 @@ v7.3.8 `msm_drv.h: timeout_to_jiffies()` 拿传入的 `drm_msm_timespec` 与 `kt
   `accel=none`，`/etc/environment` 不设置 `FD_MESA_DEBUG`。桌面/截图/XFCE 面板正常。
 - 结论：Adreno 650 简单 ioctl/GLES 冒烟可用，但 Xorg glamor 仍需从内核 a6xx GMEM/binning 或 Mesa
   freedreno 上游继续定位，暂不作为默认桌面加速。备份：`/root/backup-combined-20261223/start-vdisplay.none-final`。
+
+## 2026-12-23 最终突破：zap shader 动态 DMA 加载成功，glamor 已稳定启用
+
+根因确认：之前 `AccelMethod=none` 不是 glamor/Mesa 本身的问题，而是 **Adreno 650 从未退出 secure mode**（zap-shader DT 节点被禁 + 跳过 SECVID 写）：KMS scanout 和 `glReadPixels` 全为 0，复杂绘制读普通内存触发 `UCHE Out of bounds access`。
+
+修复（参考同为 SM8250 的 `sitsirK/r8q-arch`）：
+- DTS 启用 `&gpu_zap_shader`；
+- `patches/0010-m2091-gpu-zap-dynamic-dma.patch`：`dma_alloc_coherent()` 动态分配 zap 区，把 **DMA handle（真实物理地址 `0xa28bd000` 这类 DRAM 地址）** 传给 `qcom_mdt_load`/PAS（不能传 `virt_to_phys(mem_region)` 的内核线性映射地址，TZ 会返回 -22）；认证失败时打印 warn 并继续，避免启动失败；
+- 使用本机原厂签名固件 `/lib/firmware/qcom/a650_zap.{mdt,b00,b01,b02}`（与 Flyme vendor 一致）；
+- 注意模块 vermagic 必须匹配 `7.3.8-dirty`（fast CI 需显式传 `KERNELRELEASE=7.3.8-dirty`）。
+
+2026-12-23 实测结果：
+- dmesg：`m2091: zap region dma=0x00000000a2804000 phys=0x00000000a2804000 (4096 bytes)`，**没有** `Unable to authorize` / `auth failed (-22)`（说明 PAS 认证通过）；
+- `/tmp/glr`（EGL surfaceless pbuffer+FBO）：`FD650 | OpenGL ES 3.2 Mesa 25.0.7-2+deb13u1`，clear-red read=`255,0,0,255`，fbo-green read=`0,255,0,255`；
+- Xorg `:98`：`AccelMethod glamor`，`DISPLAY=:98 glxinfo -B` → `Vendor: freedreno (0x5143)`, `Device: FD650`, `Accelerated: yes`, `direct rendering: Yes`；
+- `glxgears -info` 使用 `FD650 / freedreno`，运行 `glxgears` + `xmessage` 后 **0 UCHE / 0 fault / 无 hangcheck**；
+- 直接抓 KMS scanout fb（`/tmp/kmscap /dev/dri/card0`）全屏非 0，旋转后画面完整正常（XFCE 面板/图标/xmessage 窗口无花屏）；
+- 已部署并持久化：`/usr/local/bin/start-vdisplay` → `accel=glamor`；`/usr/local/sbin/m2091-gpu-up.sh` 增加 renderD128 字符设备兜底创建；`/etc/X11/xorg-real.conf` → `glamor`（备份在 `/root/backup-combined-20261223/`）。
+- 同时修复了重打 recovery 时误用旧 initramfs 导致的根分区只读问题：正确 ramdisk 取自 `out/debian-recovery-opt1-avb.img`（1,876,482 字节），新 recovery `out/debian-recovery-zap2-avb.img`（sha256 `7b603cc6...`）。
