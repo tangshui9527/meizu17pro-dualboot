@@ -5,6 +5,7 @@
 #include <linux/fs.h>
 #include <linux/kernel_read_file.h>
 #include <linux/slab.h>
+#include <linux/vmalloc.h>
 #include <linux/elf.h>
 #include <linux/arm-smccc.h>
 #include <linux/firmware/qcom/qcom_pas.h>
