@@ -103,22 +103,14 @@ static int __init slpi_diag_init(void)
 	memcpy(meta, raw, ehdr_size);
 	memcpy(meta + ehdr_size, raw + phdrs[hash_seg].p_offset, hash_size);
 
-	raw_query("IS_SUPPORTED", 2, 7, 1);
-	raw_query("IS_SUPPORTED", 2, 7, 4);
-	raw_query("IS_SUPPORTED", 2, 7, 12);
-	raw_query("IS_SUPPORTED", 2, 7, 13);
-	raw_query("IS_SUPPORTED", 2, 7, 14);
-	raw_query("IS_SUPPORTED", 2, 7, 18);
-	try_setup(dev, meta, mlen, 0x88c00000, 0x1500000);
-	try_setup(dev, meta, mlen, 0x88c00000, 0x1000);
 	try_setup(dev, meta, mlen, 0x89200000, 0x1500000);
-	try_setup(dev, meta, mlen, 0x89200000, 0x1000);
-	kfree(meta);
-out_free_raw:
-	vfree(raw);
-out_unreg:
-	root_device_unregister(dev);
-	return 0;
+	try_setup(dev, meta, mlen, 0x88c00000, 0x1500000);
+	try_setup(dev, meta, mlen, 0x93000000, 0x1500000);
+	try_setup(dev, meta, mlen, 0x95000000, 0x1500000);
+	try_setup(dev, meta, mlen, 0x98000000, 0x1500000);
+	try_setup(dev, meta, mlen, 0x9a000000, 0x1500000);
+	try_setup(dev, meta, mlen, 0x9fa00000, 0x1500000);
+	try_setup(dev, meta, mlen, 0x200000000, 0x1500000);
 }
 
 static void __exit slpi_diag_exit(void)
