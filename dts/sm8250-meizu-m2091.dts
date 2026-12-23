@@ -955,6 +955,32 @@
 	status = "okay";
 };
 
+&gpi_dma0 {
+	status = "okay";
+};
+
+/*
+ * NXP SN100U NFC controller @ i2c1 (qupv3 SE1 @ 0x984000), addr 0x28.
+ * From stock m2091 DT (qupv3_se1_i2c / qcom,nq-nci) and matching the
+ * mainline sm8250 Sony Xperia edo GPIO mapping exactly:
+ *   IRQ TLMM 111 (rising), ENABLE TLMM 6, FIRMWARE TLMM 110.
+ */
+&i2c1 {
+	status = "okay";
+	clock-frequency = <400000>;
+
+	nfc@28 {
+		compatible = "nxp,nxp-nci-i2c";
+		reg = <0x28>;
+
+		interrupt-parent = <&tlmm>;
+		interrupts = <111 IRQ_TYPE_EDGE_RISING>;
+
+		enable-gpios = <&tlmm 6 GPIO_ACTIVE_HIGH>;
+		firmware-gpios = <&tlmm 110 GPIO_ACTIVE_HIGH>;
+	};
+};
+
 /* PM8150 RTC: SPMI write ownership for the RTC block belongs to another
  * execution environment on this board, so direct RTC register writes are
  * rejected by the arbiter (EPERM) and only spam the console/log.  Keep the
