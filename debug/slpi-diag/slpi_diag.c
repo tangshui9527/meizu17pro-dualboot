@@ -104,13 +104,17 @@ static int __init slpi_diag_init(void)
 	memcpy(meta + ehdr_size, raw + phdrs[hash_seg].p_offset, hash_size);
 
 	try_setup(dev, meta, mlen, 0x89200000, 0x1500000);
-	try_setup(dev, meta, mlen, 0x88c00000, 0x1500000);
+	try_setup(dev, meta, mlen, 0x89200000, 0x1600000);
+	try_setup(dev, meta, mlen, 0x89200000, 0x2000000);
+	try_setup(dev, meta, mlen, 0x89200000, 0x4000000);
 	try_setup(dev, meta, mlen, 0x93000000, 0x1500000);
+	try_setup(dev, meta, mlen, 0x93000000, 0x1600000);
+	try_setup(dev, meta, mlen, 0x93000000, 0x2000000);
 	try_setup(dev, meta, mlen, 0x95000000, 0x1500000);
-	try_setup(dev, meta, mlen, 0x98000000, 0x1500000);
+	try_setup(dev, meta, mlen, 0x95000000, 0x2000000);
 	try_setup(dev, meta, mlen, 0x9a000000, 0x1500000);
-	try_setup(dev, meta, mlen, 0x9fa00000, 0x1500000);
-	try_setup(dev, meta, mlen, 0x200000000, 0x1500000);
+	try_setup(dev, meta, mlen, 0x9a000000, 0x1600000);
+	try_setup(dev, meta, mlen, 0x9a000000, 0x2000000);
 	kfree(meta);
 out_free_raw:
 	vfree(raw);
