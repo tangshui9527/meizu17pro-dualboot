@@ -251,16 +251,83 @@ static int show_devices(int fd, int fam)
 	}
 }
 
+static void dump_targets(int fd, int fam, int dev_idx)
+{
+	char buf[4096] = { 0 };
+	struct nlmsghdr *nlh = (void *)buf;
+	struct genlmsghdr *gh = (void *)(nlh + 1);
+	struct nlattr *a;
+	struct timeval tv = { .tv_sec = 2 };
+
+	nlh->nlmsg_type = fam;
+	nlh->nlmsg_flags = NLM_F_REQUEST | NLM_F_DUMP;
+	nlh->nlmsg_seq = 10;
+	gh->cmd = NFC_CMD_GET_TARGET;
+	gh->version = NFC_GENL_VERSION;
+	a = (void *)(gh + 1);
+	a->nla_type = NFC_ATTR_DEVICE_INDEX;
+	a->nla_len = NLA_HDRLEN + 4;
+	*(unsigned int *)((char *)a + NLA_HDRLEN) = dev_idx;
+	nlh->nlmsg_len = NLMSG_HDRLEN + GENL_HDRLEN + NLA_ALIGN(a->nla_len);
+	if (send_msg(fd, buf, nlh->nlmsg_len) < 0) {
+		perror("send GET_TARGET");
+		return;
+	}
+	setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+	for (;;) {
+		int n = recv_msg(fd, buf, sizeof(buf));
+		if (n < 0) {
+			if (errno != EAGAIN && errno != EWOULDBLOCK)
+				perror("recv GET_TARGET");
+			return;
+		}
+		for (nlh = (void *)buf; NLMSG_OK(nlh, n); nlh = NLMSG_NEXT(nlh, n)) {
+			if (nlh->nlmsg_type == NLMSG_DONE)
+				return;
+			if (nlh->nlmsg_type != fam)
+				continue;
+			gh = (void *)NLMSG_DATA(nlh);
+			if (gh->cmd != NFC_CMD_GET_TARGET)
+				continue;
+			int len = nlh->nlmsg_len - NLMSG_HDRLEN - GENL_HDRLEN;
+			printf("TARGET");
+			for (struct nlattr *x = (void *)(gh + 1); NLA_OK(x, len);
+			     x = NLA_NEXT(x, len)) {
+				int type = x->nla_type & NLA_TYPE_MASK;
+				int plen = x->nla_len - NLA_HDRLEN;
+				unsigned char *p = (unsigned char *)x + NLA_HDRLEN;
+				if (type == NFC_ATTR_TARGET_INDEX || type == NFC_ATTR_PROTOCOLS) {
+					if (plen >= 4)
+						printf(" %s=%u", type == NFC_ATTR_TARGET_INDEX ? "index" : "protocols",
+						       *(unsigned int *)p);
+				} else if (type == NFC_ATTR_TARGET_SENS_RES) {
+					printf(" sens_res=%02x%02x", p[1], p[0]);
+				} else if (type == NFC_ATTR_TARGET_SEL_RES) {
+					printf(" sel_res=%02x", p[0]);
+				} else if (type == NFC_ATTR_TARGET_NFCID1) {
+					printf(" nfcid1=");
+					print_hex(p, plen);
+				} else if (type == NFC_ATTR_TARGET_SENSB_RES ||
+					   type == NFC_ATTR_TARGET_SENSF_RES ||
+					   type == NFC_ATTR_TARGET_ISO15693_UID) {
+					printf(" attr%d=", type);
+					print_hex(p, plen);
+				}
+			}
+			printf("\n");
+			fflush(stdout);
+		}
+	}
+}
+
 static void usage(const char *p)
 {
 	fprintf(stderr,
-		"Usage: %s <up|down|poll|stop|listen [sec]|status>\n"
-		"  up      power on NFC controller and run NCI reset/init\n"
-		"  poll    start RF polling for all supported technologies\n"
-		"  stop    stop RF polling\n"
-		"  down    power off NFC controller\n"
-		"  listen  wait for NFC events (default 30s)\n"
-		"  status  list NFC devices and powered state\n", p);
+		"Usage: %s <up|down|listen [sec]|status>\n"
+		"  up       power on NFC controller and run NCI reset/init\n"
+		"  down     power off NFC controller\n"
+		"  listen   power up + start polling + wait for a tag (default 30s)\n"
+		"  status   list NFC devices and powered state\n", p);
 }
 
 int main(int argc, char **argv)
@@ -284,37 +351,75 @@ int main(int argc, char **argv)
 	}
 	if (!strcmp(cmd, "status")) {
 		return show_devices(fd, fam);
-	} else if (!strcmp(cmd, "up") || !strcmp(cmd, "down") ||
-		   !strcmp(cmd, "poll") || !strcmp(cmd, "stop")) {
-		unsigned int ncmd = !strcmp(cmd, "up") ? NFC_CMD_DEV_UP :
-				    !strcmp(cmd, "down") ? NFC_CMD_DEV_DOWN :
-				    !strcmp(cmd, "poll") ? NFC_CMD_START_POLL :
-				    NFC_CMD_STOP_POLL;
-		if (nfc_ack(fd, fam, ncmd, all_protocols()) < 0) {
+	} else if (!strcmp(cmd, "up") || !strcmp(cmd, "down")) {
+		unsigned int ncmd = !strcmp(cmd, "up") ? NFC_CMD_DEV_UP : NFC_CMD_DEV_DOWN;
+		if (nfc_ack(fd, fam, ncmd, 0) < 0) {
+			if (!strcmp(cmd, "up") && errno == EALREADY) {
+				printf("up: already up\n");
+				return 0;
+			}
 			fprintf(stderr, "%s: %s\n", cmd, strerror(errno));
 			return 1;
 		}
 		printf("%s: ok\n", cmd);
 		return 0;
-	} else if (!strcmp(cmd, "listen")) {
+	} else if (!strcmp(cmd, "listen") || !strcmp(cmd, "poll")) {
 		int sec = argc > 2 ? atoi(argv[2]) : 30;
+		if (sec <= 0)
+			sec = 30;
 		if (group) {
 			if (setsockopt(fd, SOL_NETLINK, NETLINK_ADD_MEMBERSHIP,
-				       &group, sizeof(group)) < 0)
+				       &group, sizeof(group)) < 0) {
 				perror("NETLINK_ADD_MEMBERSHIP");
+				return 1;
+			}
+		} else {
+			fprintf(stderr, "warning: event multicast group not found\n");
 		}
+		if (nfc_ack(fd, fam, NFC_CMD_DEV_UP, 0) < 0 && errno != EALREADY) {
+			fprintf(stderr, "up: %s\n", strerror(errno));
+			return 1;
+		}
+		if (nfc_ack(fd, fam, NFC_CMD_START_POLL, all_protocols()) < 0) {
+			fprintf(stderr, "poll: %s\n", strerror(errno));
+			return 1;
+		}
+		printf("polling started (group=%u); tap an NFC tag within %ds...\n",
+		       group, sec);
+		fflush(stdout);
 		struct timeval tv = { .tv_sec = sec };
 		setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
 		char buf[4096];
 		for (;;) {
 			int n = recv_msg(fd, buf, sizeof(buf));
 			if (n < 0) {
-				if (errno == EAGAIN || errno == EWOULDBLOCK)
-					return 0;
+				if (errno == EAGAIN || errno == EWOULDBLOCK) {
+					printf("timeout: no target found\n");
+					/* Cleanly stop polling before closing this socket. */
+					nfc_ack(fd, fam, NFC_CMD_STOP_POLL, 0);
+					return 1;
+				}
 				perror("recv");
+				nfc_ack(fd, fam, NFC_CMD_STOP_POLL, 0);
 				return 1;
 			}
-			dump_events(buf, n, fam);
+			for (struct nlmsghdr *nlh = (void *)buf; NLMSG_OK(nlh, n);
+			     nlh = NLMSG_NEXT(nlh, n)) {
+				if (nlh->nlmsg_type != fam)
+					continue;
+				struct genlmsghdr *gh = (void *)NLMSG_DATA(nlh);
+				if (gh->cmd == NFC_EVENT_TARGETS_FOUND) {
+					int len = nlh->nlmsg_len - NLMSG_HDRLEN - GENL_HDRLEN;
+					struct nlattr *a = find_attr((void *)(gh + 1), len,
+								     NFC_ATTR_DEVICE_INDEX);
+					int dev_idx = a && a->nla_len >= NLA_HDRLEN + 4 ?
+						*(unsigned int *)((char *)a + NLA_HDRLEN) : 0;
+					printf("TARGETS_FOUND (dev=%d)\n", dev_idx);
+					fflush(stdout);
+					dump_targets(fd, fam, dev_idx);
+					return 0;
+				}
+			}
 		}
 	}
 	usage(argv[0]);
