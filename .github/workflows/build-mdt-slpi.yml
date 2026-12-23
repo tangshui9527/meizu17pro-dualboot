@@ -1,0 +1,61 @@
+name: Fast rebuild mdt_loader.ko (skip SLPI mem setup)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  mdt:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install cross compiler
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq gcc-aarch64-linux-gnu make bc bison flex libssl-dev
+          aarch64-linux-gnu-gcc --version | head -1
+
+      - name: Download previous full build artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download 51163291388 --repo "${{ github.repository }}" --name linux-m2091-12 --dir /tmp/prev
+          B=$(find /tmp/prev -type d -path "*7.3.8-dirty/build" | head -1)
+          ls -ld "$B"
+          ls -lh "$B/drivers/soc/qcom/mdt_loader.ko"
+          modinfo "$B/drivers/soc/qcom/mdt_loader.ko" | grep vermagic
+
+      - name: Patch mdt_loader.c and build mdt_loader.ko only
+        run: |
+          set -eux
+          B=$(find /tmp/prev -type d -path "*7.3.8-dirty/build" | head -1)
+          cp $(find /tmp/prev -name kernel.config | head -1) "$B/.config"
+          python3 - "$B" <<'PY'
+          import sys, pathlib
+          b = pathlib.Path(sys.argv[1])
+          f = b / 'drivers/soc/qcom/mdt_loader.c'
+          s = f.read_text()
+          old = '\t\tret = qcom_pas_mem_setup(pas_id, mem_phys, max_addr - min_addr);'
+          new = '''\t\tif (pas_id == 12) {
+\t\t\tdev_warn(dev, "SLPI: skipping PAS mem_setup addr %pa size %#x (min %#x max %#x)\\n",
+\t\t\t\t &mem_phys, (unsigned int)(max_addr - min_addr), min_addr, max_addr);
+\t\t\tret = 0;
+\t\t} else {
+\t\t\tret = qcom_pas_mem_setup(pas_id, mem_phys, max_addr - min_addr);
+\t\t}'''
+          assert old in s, 'pattern not found'
+          f.write_text(s.replace(old, new, 1))
+          print('patched mdt_loader.c')
+          PY
+          make -C "$B" ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- KERNELRELEASE=7.3.8-dirty olddefconfig
+          make -C "$B" -j2 ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- KERNELRELEASE=7.3.8-dirty modules_prepare
+          make -C "$B" -j2 ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- KERNELRELEASE=7.3.8-dirty M=drivers/soc/qcom mdt_loader.ko
+          ls -lh "$B/drivers/soc/qcom/mdt_loader.ko"
+          modinfo "$B/drivers/soc/qcom/mdt_loader.ko" | grep vermagic
+          strings "$B/drivers/soc/qcom/mdt_loader.ko" | grep 'SLPI: skipping' | head -2
+          cp "$B/drivers/soc/qcom/mdt_loader.ko" /tmp/prev/mdt_loader.ko
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mdt-slpi-skip-v1
+          path: /tmp/prev/mdt_loader.ko
