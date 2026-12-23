@@ -13,45 +13,10 @@
 
 #define FNID(s, c) ((((s) & 0xff) << 8) | ((c) & 0xff))
 
-static void __init raw_query(const char *what, int svc, int cmd, u64 a0arg)
-{
-	struct arm_smccc_res res;
-	unsigned long fn = ARM_SMCCC_CALL_VAL(ARM_SMCCC_STD_CALL, ARM_SMCCC_SMC_64,
-					      ARM_SMCCC_OWNER_SIP, FNID(svc, cmd));
-
-	arm_smccc_smc(fn, 1, a0arg, 0, 0, 0, 0, 0, &res);
-	pr_info("slpi_diag: RAW %s(%llu) a0=%#lx a1=%#lx a2=%#lx a3=%#lx\n",
-		what, (unsigned long long)a0arg, res.a0, res.a1, res.a2, res.a3);
-}
-
-static void __init try_setup(struct device *dev, const void *meta, size_t mlen,
-			     phys_addr_t addr, phys_addr_t size)
-{
-	struct qcom_pas_context *ctx;
-	struct arm_smccc_res res;
-	unsigned long fn;
-	int ret;
-
-	ret = qcom_pas_shutdown(12);
-	pr_info("slpi_diag: shutdown -> %d\n", ret);
-	ctx = devm_qcom_pas_context_alloc(dev, 12, addr, size);
-	if (IS_ERR(ctx)) {
-		pr_err("slpi_diag: alloc ctx failed\n");
-		return;
-	}
-	ret = qcom_pas_init_image(12, meta, mlen, ctx);
-	pr_info("slpi_diag: init_image(%pa,%#llx) -> %d\n", &addr,
-		(unsigned long long)size, ret);
-	if (!ret) {
-		fn = ARM_SMCCC_CALL_VAL(ARM_SMCCC_STD_CALL, ARM_SMCCC_SMC_64,
-					ARM_SMCCC_OWNER_SIP, FNID(2, 2));
-		arm_smccc_smc(fn, 3, 12, addr, size, 0, 0, 0, &res);
-		pr_info("slpi_diag: RAW mem_setup(%pa,%#llx) a0=%#lx a1=%#lx a2=%#lx a3=%#lx\n",
-			&addr, (unsigned long long)size, res.a0, res.a1, res.a2, res.a3);
-	}
-	qcom_pas_metadata_release(ctx);
-	qcom_pas_shutdown(12);
-}
+static unsigned long long addr = 0x89200000;
+static unsigned long long size = 0x1500000;
+module_param(addr, ullong, 0444);
+module_param(size, ullong, 0444);
 
 static int __init slpi_diag_init(void)
 {
@@ -103,18 +68,33 @@ static int __init slpi_diag_init(void)
 	memcpy(meta, raw, ehdr_size);
 	memcpy(meta + ehdr_size, raw + phdrs[hash_seg].p_offset, hash_size);
 
-	try_setup(dev, meta, mlen, 0x89200000, 0x1500000);
-	try_setup(dev, meta, mlen, 0x89200000, 0x1600000);
-	try_setup(dev, meta, mlen, 0x89200000, 0x2000000);
-	try_setup(dev, meta, mlen, 0x89200000, 0x4000000);
-	try_setup(dev, meta, mlen, 0x93000000, 0x1500000);
-	try_setup(dev, meta, mlen, 0x93000000, 0x1600000);
-	try_setup(dev, meta, mlen, 0x93000000, 0x2000000);
-	try_setup(dev, meta, mlen, 0x95000000, 0x1500000);
-	try_setup(dev, meta, mlen, 0x95000000, 0x2000000);
-	try_setup(dev, meta, mlen, 0x9a000000, 0x1500000);
-	try_setup(dev, meta, mlen, 0x9a000000, 0x1600000);
-	try_setup(dev, meta, mlen, 0x9a000000, 0x2000000);
+	{
+		struct qcom_pas_context *ctx;
+		struct arm_smccc_res res;
+		phys_addr_t pa = addr, sz = size;
+		unsigned long fn;
+		int ret;
+
+		qcom_pas_shutdown(12);
+		ctx = devm_qcom_pas_context_alloc(dev, 12, pa, sz);
+		if (IS_ERR(ctx)) {
+			pr_err("slpi_diag: ctx alloc failed\n");
+			goto out_free_raw;
+		}
+		ret = qcom_pas_init_image(12, meta, mlen, ctx);
+		pr_info("slpi_diag: init_image -> %d\n", ret);
+		if (!ret) {
+			fn = ARM_SMCCC_CALL_VAL(ARM_SMCCC_STD_CALL, ARM_SMCCC_SMC_64,
+						ARM_SMCCC_OWNER_SIP, FNID(2, 2));
+			arm_smccc_smc(fn, 3, 12, pa, sz, 0, 0, 0, &res);
+			pr_info("slpi_diag: TEST addr=%#llx size=%#llx a0=%#lx a1=%#lx\n",
+				addr, size, res.a0, res.a1);
+			if (res.a0 == 0)
+				return -EAGAIN; /* keep state, don't shutdown */
+		}
+		qcom_pas_metadata_release(ctx);
+		qcom_pas_shutdown(12);
+	}
 	kfree(meta);
 out_free_raw:
 	vfree(raw);
