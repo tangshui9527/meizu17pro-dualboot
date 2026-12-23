@@ -56,7 +56,7 @@
  
  	/*
  	 * Check for a firmware-name property.  This is the new scheme
-@@ -114,18 +131,32 @@
+@@ -114,18 +131,36 @@
  		goto out;
  	}
  
@@ -73,11 +73,15 @@
 +			ret = -ENOMEM;
 +			goto out;
 +		}
-+		/* TZ needs a physical address; do not assume dma_handle == PA */
-+		mem_phys = virt_to_phys(mem_region);
++		/*
++		 * On this device dma_alloc_coherent() returns the physical address
++		 * in dyn_dma (its CPU mapping is remapped, so virt_to_phys() is
++		 * invalid here).  TZ needs that physical address.
++		 */
++		mem_phys = dyn_dma;
 +		DRM_DEV_INFO(dev,
-+			"m2091: zap region dma=%pad phys=%pa (%zd bytes)\n",
-+			&dyn_dma, &mem_phys, mem_size);
++			"m2091: zap region phys=%pa (%zd bytes)\n",
++			&mem_phys, mem_size);
 +	} else {
 +		if (mem_size > resource_size(&r)) {
 +			DRM_DEV_ERROR(dev,
@@ -100,7 +104,7 @@
  	}
  
  	/*
-@@ -165,7 +196,11 @@
+@@ -165,7 +200,11 @@
  		DRM_DEV_ERROR(dev, "Unable to authorize the image\n");
  
  out:
