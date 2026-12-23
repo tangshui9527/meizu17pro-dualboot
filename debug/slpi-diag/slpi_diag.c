@@ -111,6 +111,12 @@ static int __init slpi_diag_init(void)
 	try_setup(dev, meta, mlen, 0x9a000000, 0x1500000);
 	try_setup(dev, meta, mlen, 0x9fa00000, 0x1500000);
 	try_setup(dev, meta, mlen, 0x200000000, 0x1500000);
+	kfree(meta);
+out_free_raw:
+	vfree(raw);
+out_unreg:
+	root_device_unregister(dev);
+	return 0;
 }
 
 static void __exit slpi_diag_exit(void)
