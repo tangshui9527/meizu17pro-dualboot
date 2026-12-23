@@ -1,0 +1,44 @@
+name: Build SLPI PAS diagnostic module
+
+on:
+  push:
+    paths:
+      - ".github/workflows/build-slpi-diag.yml"
+      - "debug/slpi-diag/**"
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install cross compiler
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq gcc-aarch64-linux-gnu make bc bison flex libssl-dev
+
+      - name: Download previous full build artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download 51163291388 --repo "${{ github.repository }}" --name linux-m2091-12 --dir /tmp/prev
+          B=$(find /tmp/prev -type d -path "*7.3.8-dirty/build" | head -1)
+          echo "B=$B"
+          ls -ld "$B" "$B/Module.symvers"
+
+      - name: Build module
+        run: |
+          set -eux
+          B=$(find /tmp/prev -type d -path "*7.3.8-dirty/build" | head -1)
+          cp $(find /tmp/prev -name kernel.config | head -1) "$B/.config"
+          make -C "$B" ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- KERNELRELEASE=7.3.8-dirty olddefconfig
+          make -C "$B" -j2 ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- KERNELRELEASE=7.3.8-dirty modules_prepare
+          make -C "$B" -j2 ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- KERNELRELEASE=7.3.8-dirty M="$GITHUB_WORKSPACE/debug/slpi-diag" modules
+          ls -lh debug/slpi-diag/slpi_diag.ko
+          modinfo debug/slpi-diag/slpi_diag.ko | head -8
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: slpi-diag-v1
+          path: debug/slpi-diag/slpi_diag.ko
