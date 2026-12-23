@@ -18,15 +18,15 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh run download 51163291388 --repo "${{ github.repository }}" --name linux-m2091-12 --dir /tmp/prev
-          B=/tmp/prev/linux-m2091-12/kernel/modules/lib/modules/7.3.8-dirty/build
+          B=$(find /tmp/prev -type d -path "*7.3.8-dirty/build" | head -1)
           ls -ld "$B"
           ls -lh "$B/drivers/gpu/drm/msm/msm.ko"
 
       - name: Patch adreno_gpu.c and build msm.ko only
         run: |
           set -eux
-          B=/tmp/prev/linux-m2091-12/kernel/modules/lib/modules/7.3.8-dirty/build
-          cp /tmp/prev/linux-m2091-12/kernel/kernel.config "$B/.config"
+          B=$(find /tmp/prev -type d -path "*7.3.8-dirty/build" | head -1)
+          cp $(find /tmp/prev -name kernel.config | head -1) "$B/.config"
           python3 - "$B" <<'PY'
           import sys, pathlib
           b = pathlib.Path(sys.argv[1])
@@ -43,8 +43,9 @@ jobs:
           make -C "$B" -j2 ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- M=drivers/gpu/drm/msm modules
           ls -lh "$B/drivers/gpu/drm/msm/msm.ko"
           strings "$B/drivers/gpu/drm/msm/msm.ko" | grep -E "zap region phys|m2091_zap_dyn" | head -3
+          cp "$B/drivers/gpu/drm/msm/msm.ko" /tmp/prev/msm.ko
 
       - uses: actions/upload-artifact@v4
         with:
           name: msm-zap-dmafix
-          path: /tmp/prev/linux-m2091-12/kernel/modules/lib/modules/7.3.8-dirty/build/drivers/gpu/drm/msm/msm.ko
+          path: /tmp/prev/msm.ko
