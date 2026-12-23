@@ -21,6 +21,7 @@ jobs:
           B=$(find /tmp/prev -type d -path "*7.3.8-dirty/build" | head -1)
           ls -ld "$B"
           ls -lh "$B/drivers/gpu/drm/msm/msm.ko"
+          modinfo "$B/drivers/gpu/drm/msm/msm.ko" | grep vermagic
 
       - name: Patch adreno_gpu.c and build msm.ko only
         run: |
@@ -38,14 +39,15 @@ jobs:
           f.write_text(s.replace(old, new, 1))
           print('patched adreno_gpu.c')
           PY
-          make -C "$B" ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- olddefconfig
-          make -C "$B" -j2 ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- modules_prepare
-          make -C "$B" -j2 ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- M=drivers/gpu/drm/msm modules
+          make -C "$B" ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- KERNELRELEASE=7.3.8-dirty olddefconfig
+          make -C "$B" -j2 ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- KERNELRELEASE=7.3.8-dirty modules_prepare
+          make -C "$B" -j2 ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- KERNELRELEASE=7.3.8-dirty M=drivers/gpu/drm/msm modules
           ls -lh "$B/drivers/gpu/drm/msm/msm.ko"
+          modinfo "$B/drivers/gpu/drm/msm/msm.ko" | grep vermagic
           strings "$B/drivers/gpu/drm/msm/msm.ko" | grep -E "zap region phys|m2091_zap_dyn" | head -3
           cp "$B/drivers/gpu/drm/msm/msm.ko" /tmp/prev/msm.ko
 
       - uses: actions/upload-artifact@v4
         with:
-          name: msm-zap-dmafix
+          name: msm-zap-dmafix-v2
           path: /tmp/prev/msm.ko
