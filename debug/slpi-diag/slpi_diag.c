@@ -13,6 +13,17 @@
 
 #define FNID(s, c) ((((s) & 0xff) << 8) | ((c) & 0xff))
 
+static void __init raw_query(const char *what, int svc, int cmd, u64 a0arg)
+{
+	struct arm_smccc_res res;
+	unsigned long fn = ARM_SMCCC_CALL_VAL(ARM_SMCCC_STD_CALL, ARM_SMCCC_SMC_64,
+					      ARM_SMCCC_OWNER_SIP, FNID(svc, cmd));
+
+	arm_smccc_smc(fn, 1, a0arg, 0, 0, 0, 0, 0, &res);
+	pr_info("slpi_diag: RAW %s(%llu) a0=%#lx a1=%#lx a2=%#lx a3=%#lx\n",
+		what, (unsigned long long)a0arg, res.a0, res.a1, res.a2, res.a3);
+}
+
 static void __init try_setup(struct device *dev, const void *meta, size_t mlen,
 			     phys_addr_t addr, phys_addr_t size)
 {
@@ -92,11 +103,16 @@ static int __init slpi_diag_init(void)
 	memcpy(meta, raw, ehdr_size);
 	memcpy(meta + ehdr_size, raw + phdrs[hash_seg].p_offset, hash_size);
 
-	pr_info("slpi_diag: pas_supported(12) -> %d\n", qcom_pas_supported(12));
+	raw_query("IS_SUPPORTED", 2, 7, 1);
+	raw_query("IS_SUPPORTED", 2, 7, 4);
+	raw_query("IS_SUPPORTED", 2, 7, 12);
+	raw_query("IS_SUPPORTED", 2, 7, 13);
+	raw_query("IS_SUPPORTED", 2, 7, 14);
+	raw_query("IS_SUPPORTED", 2, 7, 18);
+	try_setup(dev, meta, mlen, 0x88c00000, 0x1500000);
+	try_setup(dev, meta, mlen, 0x88c00000, 0x1000);
 	try_setup(dev, meta, mlen, 0x89200000, 0x1500000);
 	try_setup(dev, meta, mlen, 0x89200000, 0x1000);
-	try_setup(dev, meta, mlen, 0x89200000, 0x116b000);
-	try_setup(dev, meta, mlen, 0x88000000, 0x1500000);
 	kfree(meta);
 out_free_raw:
 	vfree(raw);
