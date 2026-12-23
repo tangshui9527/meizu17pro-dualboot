@@ -1,6 +1,9 @@
 name: Fast rebuild mdt_loader.ko (skip SLPI mem setup)
 
 on:
+  push:
+    paths:
+      - ".github/workflows/build-mdt-slpi.yml"
   workflow_dispatch:
 
 jobs:
