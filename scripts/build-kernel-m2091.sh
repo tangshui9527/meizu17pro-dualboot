@@ -75,6 +75,12 @@ fi
 if ! grep -q "m2091_zap_dyn" drivers/gpu/drm/msm/adreno/adreno_gpu.c; then
     patch -p1 < "$REPO_DIR/patches/0010-m2091-gpu-zap-dynamic-dma.patch"
 fi
+# DSI 7nm PLL: power up the PHY digital top together with PLL bias so
+# early clock reparenting can lock the PLL without boot warnings.
+if ! grep -q "data |= DSI_7nm_PHY_CMN_CTRL_0_DIGTOP_PWRDN_B" \
+    drivers/gpu/drm/msm/dsi/phy/dsi_phy_7nm.c; then
+    patch -p1 < "$REPO_DIR/patches/0011-m2091-dsi-7nm-power-digtop.patch"
+fi
 # Touch (Synaptics S3706B via rmi4 + GPI DMA), Meizu m2091 DSI panel driver,
 # and PM8150B FG gen4 / SMB5 charger (bypass charging) drivers.
 if [ ! -f drivers/gpu/drm/panel/panel-meizu-m2091.c ]; then

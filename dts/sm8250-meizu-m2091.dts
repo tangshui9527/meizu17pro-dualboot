@@ -1032,6 +1032,13 @@
 	status = "okay";
 };
 
+/* PM8009 PON is enabled by default but only PM8150 PON should register
+ * the qcom-pon reboot-mode device on this board.
+ */
+&pm8009_pon {
+	status = "disabled";
+};
+
 &mdss {
 	status = "okay";
 };
