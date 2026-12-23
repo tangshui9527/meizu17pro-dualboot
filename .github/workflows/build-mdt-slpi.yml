@@ -39,13 +39,15 @@ jobs:
           f = b / 'drivers/soc/qcom/mdt_loader.c'
           s = f.read_text()
           old = '\t\tret = qcom_pas_mem_setup(pas_id, mem_phys, max_addr - min_addr);'
-          new = '''\t\tif (pas_id == 12) {
-\t\t\tdev_warn(dev, "SLPI: skipping PAS mem_setup addr %pa size %#x (min %#x max %#x)\\n",
-\t\t\t\t &mem_phys, (unsigned int)(max_addr - min_addr), min_addr, max_addr);
-\t\t\tret = 0;
-\t\t} else {
-\t\t\tret = qcom_pas_mem_setup(pas_id, mem_phys, max_addr - min_addr);
-\t\t}'''
+          new = (
+              '\t\tif (pas_id == 12) {\n'
+              '\t\t\tdev_warn(dev, "SLPI: skipping PAS mem_setup addr %pa size %#x (min %#x max %#x)\\n",\n'
+              '\t\t\t\t &mem_phys, (unsigned int)(max_addr - min_addr), min_addr, max_addr);\n'
+              '\t\t\tret = 0;\n'
+              '\t\t} else {\n'
+              '\t\t\tret = qcom_pas_mem_setup(pas_id, mem_phys, max_addr - min_addr);\n'
+              '\t\t}'
+          )
           assert old in s, 'pattern not found'
           f.write_text(s.replace(old, new, 1))
           print('patched mdt_loader.c')
